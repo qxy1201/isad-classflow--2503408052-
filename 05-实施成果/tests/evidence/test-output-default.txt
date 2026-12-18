@@ -1,0 +1,20 @@
+===== A1 名单导入健壮性 =====
+  PASS A1-1 解析出 5 行数据  → rows=5
+  PASS A1-2 正确识别列映射(学号/姓名/专业)  → {"学号":0,"姓名":1,"专业":2}
+  PASS A1-3 重复学号被检出并标行号  → 重复学号（与第 2 行相同）
+  PASS A1-4 非法学号被检出并标行号  → 学号格式非法（应为 8–12 位数字）
+  PASS A1-5 专业为空标注'未填写'  → 专业为空，将填「未填写」
+  PASS A1-6 汇总正确：成功 3 行 / 跳过 2 行  → ok=3, skipped=2
+  PASS A1-7 正常行无误报  → row0=0, row1=0
+
+===== A3 教师身份改进（不可逆哈希 + 一次性）=====
+  SKIP A3-1/A3-2：未设置 ISAD_DEMO_CODE（演示码线下发放）；设置后可验证通过路径与一次性
+  PASS A3-3 错误课堂码被拒  → got=false
+  PASS A3-4 空码被拒  → got=false
+  PASS A3-5 源码无明文口令比对  → grep clean
+  PASS A3-6 校验函数为异步(Promise)  → returns Promise
+  PASS A3-7 演示码经环境变量注入、非硬编码  → env-injected, not hardcoded
+
+===== 汇总 =====
+PASS=12  FAIL=0
+全部通过 ✓

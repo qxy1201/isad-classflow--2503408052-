@@ -1,0 +1,50 @@
+/* ===========================================================
+   ClassFlow A1/A3 改进 · 增量样式（2026-12-18）
+   用法：在引用 classflow.js 的页面 <head> 中追加一行：
+        <link rel="stylesheet" href="../05-实施成果/classflow-a1a3.css">
+   说明：独立文件，不改动原 style.css；仅为 A1 校验高亮与 A3 安全边界提示提供样式。
+   =========================================================== */
+
+/* ---- A1：名单校验高亮 ---- */
+.cf-row-invalid td {
+  background: #fff1f0 !important;
+  color: #cf1322;
+  border-left: 3px solid #ff4d4f;
+}
+.cf-row-warn td {
+  background: #fffbe6 !important;
+  color: #ad6800;
+  border-left: 3px solid #faad14;
+}
+.cf-ok-inline { color: #52c41a; font-weight: bold; }
+.cf-preview-summary {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #f6ffed;
+  border: 1px solid #b7eb8f;
+  color: #389e0d;
+  font-size: 14px;
+}
+.cf-preview-summary.has-skip {
+  background: #fff7e6;
+  border-color: #ffd591;
+  color: #d46b08;
+}
+
+/* ---- A3：安全边界说明 ---- */
+#cfTeacherGate .cf-sub {
+  color: #8c8c8c;
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 6px 8px;
+  background: #fafafa;
+  border-left: 3px solid #bfbfbf;
+}
+
+/* ---- 移动端：375px 下按钮触控区 ≥40px（NFR-04） ---- */
+@media (max-width: 480px){
+  .cf-preview-table button,
+  .cf-btn,
+  #cfConfirm { min-height: 40px; min-width: 40px; }
+}
