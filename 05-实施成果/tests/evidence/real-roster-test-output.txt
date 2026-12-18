@@ -1,0 +1,20 @@
+===== 真实名单导入验收（教师公开测试数据）=====
+  PASS R-1 识别到 75 条数据行  → rows=75
+  PASS R-2 检测到表头  → hasHeader=true
+  PASS R-3 表头含 5 列（序号/学号/姓名/专业/班级）  → header=[序号,学号,姓名,专业,班级]
+  PASS R-4 分隔符识别为逗号(CSV)  → delim=","
+  PASS R-5 学号列映射正确  → 学号→col1
+  PASS R-6 姓名列映射正确  → 姓名→col2
+  PASS R-7 专业列映射正确  → 专业→col3
+  PASS R-8 班级列(第4列)未被误映射到六字段中的任何一个  → 班级列索引4未被占用
+  PASS R-9 全部 75 行可导入  → ok=75
+  PASS R-10 跳过 0 行  → skipped=0
+  PASS R-11 未发现数据问题（无重复/非法学号/空专业）  → hasProblem=false
+  PASS R-12 每行均含学号/姓名/专业  → allFields=true
+  PASS R-13 rosterJson 返回合法 JSON 字符串  → type=string
+  PASS R-14 JSON 可解析且含 学生 数组  → keys=课程,更新时间,学生
+  PASS R-15 每名学生含六字段（班级不在其中）  → sixKeys=序号/学号/姓名/专业/状态/备注
+
+===== 汇总 =====
+PASS: 15 | FAIL: 0
+✓ 教师真实名单全链路导入验收通过
