@@ -49,7 +49,8 @@
       localStorage.setItem(DEVICE_KEY, id);
       return id;
     } catch(e){
-      return "dev-" + Date.now().toString(36) + Math.random().toString(36).slice(2);
+      if(!state.deviceId) state.deviceId = "dev-" + Date.now().toString(36) + Math.random().toString(36).slice(2);
+      return state.deviceId;
     }
   }
 
@@ -82,7 +83,7 @@
   function setDemoCode(raw, token){
     var code = trim(raw);
     if(!code) return Promise.resolve(false);
-    var body = {code: code};
+    var body = {code: code, deviceId: getDeviceId()};
     var t = token || getTeacherToken();
     if(t) body.token = t;
     return api("/api/code", "POST", body).then(function(){
@@ -97,8 +98,25 @@
   function hasTeacherSession(){
     return api("/api/hello", "GET").then(function(d){ return !!(d && d.hasTeacherSession); }).catch(function(){ return false; });
   }
+  /* 本设备（令牌或当初设码/验码的设备）能否免码恢复教师端 */
+  function canResumeTeacher(){
+    var dev = getDeviceId(), tok = getTeacherToken();
+    return api("/api/hello?deviceId=" + encodeURIComponent(dev), "GET")
+      .then(function(d){ return !!(d && d.hasTeacherSession && (d.teacherSessionValid || !!tok)); })
+      .catch(function(){ return false; });
+  }
+  /* 原教师恢复：服务端校验令牌或设备后轮换令牌，避免旧令牌长期有效 */
+  function resumeTeacher(){
+    return api("/api/session/resume", "POST", {token: getTeacherToken(), deviceId: getDeviceId()})
+      .then(function(d){
+        if(!(d && d.ok && d.token)) throw new Error("恢复教师端失败");
+        state.token = d.token;
+        try { localStorage.setItem(TOKEN_KEY, d.token); } catch(e){}
+        return true;
+      });
+  }
   function checkTeacherCode(code){
-    return api("/api/code/check", "POST", {code: trim(code)})
+    return api("/api/code/check", "POST", {code: trim(code), deviceId: getDeviceId()})
       .then(function(d){
         if(!(d && d.ok)) return false;
         if(d.token){
@@ -202,6 +220,8 @@
     setDemoCode: setDemoCode,
     hasDemoCode: hasDemoCode,
     hasTeacherSession: hasTeacherSession,
+    canResumeTeacher: canResumeTeacher,
+    resumeTeacher: resumeTeacher,
     checkTeacherCode: checkTeacherCode,
     getTeacherToken: getTeacherToken,
     getDeviceId: getDeviceId,

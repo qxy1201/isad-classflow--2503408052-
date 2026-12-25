@@ -1041,6 +1041,14 @@
       return ok;
     });
   }
+  /* 原教师凭本设备身份恢复教师端，无需重新输入已作废的一次性课堂码 */
+  function resumeTeacher(){
+    if(!hasCloud() || typeof cloud().resumeTeacher !== "function") return Promise.resolve(false);
+    return cloud().resumeTeacher().then(function(ok){
+      if(ok){ state.teacherUnlocked = true; syncDockByRole(); }
+      return !!ok;
+    });
+  }
   function restoreTeacherRoster(){
     if(!cloud() || typeof cloud().loadRoster !== "function") return;
     cloud().loadRoster().then(function(txt){
@@ -1095,6 +1103,8 @@
     var name = byId("cfLiveName").value.trim();
     if(!name){ toast("请输入昵称", "warn"); return; }
     if(role === "teacher"){
+      /* 本设备已核验过教师身份：切换身份后回来无需重输已作废的一次性课堂码 */
+      if(state.teacherUnlocked){ enterLiveAs(role, room, name); return; }
       // A3：异步哈希校验（Web Crypto SHA-256，降级 FNV-1a）；一次性课堂码
       cloud().checkTeacherCode(byId("cfTeacherCode").value).then(function(ok){
         if(!ok){ toast("课堂码错误或本会话已使用", "warn"); return; }
@@ -1550,6 +1560,7 @@
     getRoster: function(){ return state.roster; },
     isTeacher: isTeacher,
     unlockTeacher: unlockTeacher,
+    resumeTeacher: resumeTeacher,
     openTeacherGate: requireTeacher,
     openImport: openImport,
     openRoster: openRoster,

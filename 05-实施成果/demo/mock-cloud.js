@@ -89,6 +89,9 @@
 
   var ROSTER_KEY = "isad_classflow_roster_v1";
   function getTeacherToken(){ return "local-teacher-session"; }
+  function hasTeacherSession(){ return Promise.resolve(false); }
+  function canResumeTeacher(){ return Promise.resolve(false); }
+  function resumeTeacher(){ return Promise.resolve(true); }
   function saveRoster(json){
     try { localStorage.setItem(ROSTER_KEY, String(json == null ? "" : json)); } catch(e){}
     return Promise.resolve(true);
@@ -315,6 +318,9 @@
     clearIdentity: clearIdentity,
     setDemoCode: setDemoCode,
     hasDemoCode: hasDemoCode,
+    hasTeacherSession: hasTeacherSession,
+    canResumeTeacher: canResumeTeacher,
+    resumeTeacher: resumeTeacher,
     checkTeacherCode: checkTeacherCode,
     getTeacherToken: getTeacherToken,
     getDeviceId: getDeviceId,

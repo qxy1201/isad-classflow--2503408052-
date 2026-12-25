@@ -30,7 +30,7 @@ function emptyDb(){
   return {
     danmaku: [], questions: [], answers: [],
     seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0},
-    code: null, usedCodes: [], sessions: [], roster: null,
+    code: null, usedCodes: [], sessions: [], teacherDevices: [], roster: null,
     attendance: {}, deviceNames: {}, attendanceLog: []
   };
 }
@@ -182,9 +182,50 @@ function handleApi(req, res, url){
   var p = url.pathname;
   var q = url.searchParams;
 
+  function teacherDevices(){
+    if(!Array.isArray(db.teacherDevices)) db.teacherDevices = [];
+    return db.teacherDevices;
+  }
+  function rememberTeacherDevice(dev){
+    var d = trim(dev);
+    if(d && d.length >= 8 && teacherDevices().indexOf(d) === -1){
+      teacherDevices().push(d);
+      db.teacherDevices = teacherDevices().slice(-20);
+    }
+  }
+  function validTeacherToken(token){
+    var t = trim(token);
+    return !!(t && db.sessions.indexOf(t) > -1);
+  }
   if(p === "/api/hello" && req.method === "GET"){
+    var helloToken = trim(q.get("token") || "");
+    var helloDevice = trim(q.get("deviceId") || "");
+    var byToken = validTeacherToken(helloToken);
+    var byDevice = !!(helloDevice && teacherDevices().indexOf(helloDevice) > -1 && db.sessions.length > 0);
     send(res, 200, {ok: true, mode: "lan", room: "ISAD-2026", hasCode: !!db.code,
-      hasTeacherSession: db.sessions.length > 0, lanIps: lanIps(), port: PORT});
+      hasTeacherSession: db.sessions.length > 0,
+      teacherSessionValid: byToken || byDevice,
+      lanIps: lanIps(), port: PORT});
+    return;
+  }
+  /* 原教师恢复会话：认教师令牌或当初设码/验码的设备（均在课堂码核验时绑定），成功后轮换令牌 */
+  if(p === "/api/session/resume" && req.method === "POST"){
+    readBody(req).then(function(b){
+      var token = trim(b.token || b.teacherToken);
+      var dev = trim(b.deviceId);
+      var byToken = validTeacherToken(token);
+      var byDevice = !!(dev && teacherDevices().indexOf(dev) > -1 && db.sessions.length > 0);
+      if(!byToken && !byDevice){
+        send(res, 403, {error: "仅原教师设备或持教师令牌可恢复教师端"}); return;
+      }
+      var fresh = crypto.randomBytes(16).toString("hex");
+      if(byToken) db.sessions[db.sessions.indexOf(token)] = fresh;
+      else if(byDevice) db.sessions = [fresh]; /* 设备恢复同样作废旧令牌，只留一个新会话 */
+      else { db.sessions.push(fresh); db.sessions = db.sessions.slice(-20); }
+      rememberTeacherDevice(dev);
+      persist();
+      send(res, 200, {ok: true, token: fresh});
+    }).catch(function(e){ send(res, 400, {error: e.message}); });
     return;
   }
   if(p === "/api/code" && req.method === "POST"){
@@ -194,11 +235,11 @@ function handleApi(req, res, url){
       /* 首次设定：教师先打开即可设定；已有码或已有教师会话后：必须持教师会话 token 才能重设。
          不信任 remoteAddress=127.0.0.1，避免在线发布经代理转发时把远程请求误判为本机教师。 */
       if(db.code || db.sessions.length > 0){
-        var token = trim(b.token || b.teacherToken);
-        if(!token || db.sessions.indexOf(token) === -1){
+        if(!validTeacherToken(b.token || b.teacherToken)){
           send(res, 403, {error: "已有教师在线，仅教师端可重设课堂码"}); return;
         }
       }
+      rememberTeacherDevice(b.deviceId);
       db.code = {algo: "sha256", hash: sha256(code)};
       db.usedCodes = [];
       db.sessions = [];
@@ -218,6 +259,7 @@ function handleApi(req, res, url){
       db.usedCodes.push(hash);
       /* 一次性消费：验证成功后立即作废待验证的码，页面不会停留在"输入已用过的码"的死循环 */
       db.code = null;
+      rememberTeacherDevice(b.deviceId);
       var token = crypto.randomBytes(16).toString("hex");
       db.sessions.push(token);
       db.sessions = db.sessions.slice(-20);

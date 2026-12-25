@@ -40,6 +40,7 @@
           <label>教师姓名<input id="tName" type="text" maxlength="40" placeholder="例如：张老师" required></label>
           <label id="codeLabel"><span id="codeLabelText">设定本次课堂码</span><input id="tCode" type="password" autocomplete="off" placeholder="首次使用请设定课堂码" required></label>
           <p class="role-hint" id="codeHint">首次由教师设定课堂码并进入。</p>
+          <button type="button" id="refreshState" class="role-link" hidden>刷新课堂状态</button>
           <button class="role-btn" id="tSubmit" type="submit">设定课堂码并进入教师端</button>
         </form>
       </section>
@@ -91,7 +92,9 @@
     var runStatus = document.getElementById("runStatus");
     var isLan = !!(C && C.mode === "lan");
     var localToken = (C && C.getTeacherToken) ? C.getTeacherToken() : null;
-    var hasCode = false, hasSession = false;
+    var hasCode = false, hasSession = false, deviceResume = false, stateReady = false;
+    var refreshBtn = document.getElementById("refreshState");
+    tSubmit.disabled = true;
 
     badge.textContent = isLan ? "在线课堂" : "单机体验";
     badge.className = "mode-badge " + (isLan ? "lan" : "local");
@@ -104,15 +107,21 @@
     } catch(e){}
 
     function canResume(){
-      return !!(isLan && localToken && hasSession);
+      return !!(isLan && hasSession && (deviceResume || !!localToken));
     }
-    function setCodeState(code, session){
-      hasCode = !!code; hasSession = !!session;
+    function hint(msg){
+      codeHint.textContent = msg;
+      refreshBtn.hidden = false;
+    }
+    function setCodeState(code, session, resume){
+      hasCode = !!code; hasSession = !!session; deviceResume = !!resume;
+      stateReady = true; tSubmit.disabled = false;
       if(canResume()){
-        codeLabel.textContent = "教师身份已验证";
-        codeInput.placeholder = "无需重新输入课堂码";
+        codeLabel.textContent = "原教师身份已验证";
+        codeInput.placeholder = "无需输入课堂码";
         codeInput.required = false;
-        codeHint.textContent = "填写姓名即可回到教师端，退出不会丢失身份。";
+        codeInput.value = "";
+        codeHint.textContent = "检测到本设备就是原教师，填写姓名即可继续进入教师端。";
         tSubmit.textContent = "恢复教师端";
       } else if(hasCode){
         codeLabel.textContent = "教师课堂码";
@@ -124,7 +133,7 @@
         codeLabel.textContent = "已有教师在线";
         codeInput.placeholder = "请向原教师获取新课堂码";
         codeInput.required = true;
-        codeHint.textContent = "新课堂码需由原教师在工作台「重设课堂码」生成。";
+        codeHint.textContent = "本课堂已有教师在线。若你是原教师，请回到设码时的设备点「恢复教师端」；或由原教师在工作台重设课堂码。";
         tSubmit.textContent = "用新课堂码验证进入";
       } else {
         codeLabel.textContent = "设定本次课堂码";
@@ -137,40 +146,51 @@
     function refreshCodeState(){
       return Promise.all([
         C && C.hasDemoCode ? C.hasDemoCode() : false,
-        C && C.hasTeacherSession ? C.hasTeacherSession() : false
-      ]).then(function(r){ setCodeState(r[0], r[1]); })
-        .catch(function(){ setCodeState(false, false); });
+        C && C.hasTeacherSession ? C.hasTeacherSession() : false,
+        C && C.canResumeTeacher ? C.canResumeTeacher() : false
+      ]).then(function(r){ setCodeState(r[0], r[1], r[2]); })
+        .catch(function(){ setCodeState(false, false, false); });
     }
     refreshCodeState();
-
-    function fail(msg){ alert(msg); }
+    refreshBtn.addEventListener("click", function(){ refreshCodeState(); });
 
     document.getElementById("teacherForm").addEventListener("submit", function(e){
       e.preventDefault();
+      if(!stateReady){ hint("正在确认课堂状态，请稍候再点一次"); return; }
       var room = document.getElementById("tRoom").value.trim() || "ISAD-2026";
       var name = document.getElementById("tName").value.trim();
       var code = codeInput.value.trim();
-      if(!name){ fail("请填写教师姓名"); return; }
+      if(!name){ hint("请填写教师姓名"); return; }
       if(canResume()){
-        CF.enterAs("teacher", room, name).catch(function(err){ fail(err.message || "恢复教师端失败"); });
+        CF.resumeTeacher().then(function(ok){
+          if(!ok) throw new Error("本设备身份已失效，请刷新状态或由原教师在工作台重设课堂码");
+          return CF.enterAs("teacher", room, name);
+        }).catch(function(err){ hint(err.message || "恢复教师端失败，请刷新课堂状态"); });
         return;
       }
-      if(!code){ fail("请填写课堂码"); return; }
+      if(!code){ hint("请填写课堂码"); return; }
       var flow = hasCode ? Promise.resolve(true)
         : C.setDemoCode(code).then(function(ok){ hasCode = true; return ok; });
       flow.then(function(ok){
-        if(!ok) throw new Error(hasSession ? "已有教师在线，请由原教师在工作台重设课堂码" : "课堂码设定失败，请重试");
-        return CF.unlockTeacher(code);
-      }).then(function(ok){
         if(!ok){
           return refreshCodeState().then(function(){
-            throw new Error("课堂码错误或已被使用，页面已按当前状态刷新，请按新提示操作");
+            hint(hasSession
+              ? "已有教师在线且本设备不是原教师设备：请回原设备恢复，或由原教师在工作台重设课堂码。"
+              : "课堂码设定失败，请重试");
           });
         }
+        return CF.unlockTeacher(code);
+      }).then(function(ok){
+        if(ok === false) return refreshCodeState().then(function(){
+          hint("课堂码错误或已被使用，页面已按当前状态刷新，请按新提示操作");
+        });
+        if(!ok) return;
         localToken = (C && C.getTeacherToken) ? C.getTeacherToken() : null;
         return CF.enterAs("teacher", room, name);
-      }).catch(function(err){ fail(err.message || "进入教师端失败"); });
+      }).catch(function(err){ hint(err.message || "进入教师端失败"); });
     });
+
+    function fail(msg){ alert(msg); }
 
     document.getElementById("studentForm").addEventListener("submit", function(e){
       e.preventDefault();
