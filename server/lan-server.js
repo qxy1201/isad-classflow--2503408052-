@@ -31,7 +31,8 @@ function emptyDb(){
     danmaku: [], questions: [], answers: [],
     seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0},
     code: null, usedCodes: [], sessions: [], teacherDevices: [], roster: null,
-    attendance: {}, deviceNames: {}, attendanceLog: []
+    attendance: {}, deviceNames: {}, attendanceLog: [],
+    attWindow: null
   };
 }
 
@@ -64,6 +65,27 @@ function persist(){
 function trim(v){ return String(v == null ? "" : v).trim(); }
 function sha256(str){ return crypto.createHash("sha256").update(String(str), "utf8").digest("hex"); }
 function nowIso(){ return new Date().toISOString(); }
+/* 在线占位（仅内存，不写入库）：同一课堂内同一姓名只允许一台设备进入，30 秒无心跳自动释放 */
+var presence = {};
+var PRESENCE_TTL = 30000;
+function presenceKey(room, name){ return trim(room || "ISAD-2026") + "::" + trim(name); }
+function prunePresence(){
+  var now = Date.now();
+  Object.keys(presence).forEach(function(k){ if(now - presence[k].lastSeen > PRESENCE_TTL) delete presence[k]; });
+}
+/* 教师发布的签到/签退允许时间段：HH:MM（本地时间），支持跨零点（如 23:50–00:20） */
+function hhmmNow(){ var d = new Date(); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+function validHHMM(v){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(trim(v)); }
+function inAttWindow(win, action){
+  if(!win || !win.enabled) return {ok: true, open: true};
+  var s = action === "out" ? win.outStart : win.inStart;
+  var e = action === "out" ? win.outEnd : win.inEnd;
+  if(!s || !e) return {ok: true, open: true};
+  var now = hhmmNow();
+  var pass = s <= e ? (now >= s && now <= e) : (now >= s || now <= e);
+  return pass ? {ok: true, open: true, start: s, end: e, now: now}
+    : {ok: false, open: false, start: s, end: e, now: now, action: action};
+}
 
 function attendanceSnapshot(room){
   var r = room || "ISAD-2026";
@@ -365,8 +387,12 @@ function handleApi(req, res, url){
   if(p === "/api/answers" && req.method === "GET"){
     var qid = parseInt(q.get("question_id"), 10);
     var ar = q.get("room") || "ISAD-2026";
-    var list2 = db.answers.filter(function(r){ return r.room === ar && r.question_id === qid; })
-      .sort(function(a, b){ return a.id - b.id; }).slice(0, 500);
+    var who = trim(q.get("name") || "");
+    var list2 = db.answers.filter(function(r){
+      if(r.room !== ar) return false;
+      if(who) return r.display_name === who && (!qid || r.question_id === qid);
+      return r.question_id === qid;
+    }).sort(function(a, b){ return a.id - b.id; }).slice(0, 500);
     send(res, 200, list2);
     return;
   }
@@ -385,10 +411,79 @@ function handleApi(req, res, url){
     }).catch(function(e){ send(res, 400, {error: e.message}); });
     return;
   }
+  if(p === "/api/enter" && req.method === "POST"){
+    readBody(req).then(function(b){
+      var id = identityOf(b);
+      var dev = trim(b.deviceId);
+      if(!id || !id.nickname){ send(res, 400, {ok: false, error: "请填写姓名"}); return; }
+      if(dev.length < 8){ send(res, 400, {ok: false, error: "缺少设备标识"}); return; }
+      prunePresence();
+      if(id.role === "student"){
+        var key = presenceKey(id.room, id.nickname);
+        var cur = presence[key];
+        if(cur && cur.deviceId !== dev && Date.now() - cur.lastSeen <= PRESENCE_TTL){
+          send(res, 409, {ok: false, error: "姓名「" + id.nickname + "」已在另一台设备进入课堂，同一姓名只允许一台设备在线；请对方先在「切换身份」退出，或换一个姓名"});
+          return;
+        }
+        presence[key] = {deviceId: dev, role: id.role, room: id.room, nickname: id.nickname, lastSeen: Date.now()};
+      }
+      send(res, 200, {ok: true});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
+    return;
+  }
+  if(p === "/api/leave" && req.method === "POST"){
+    readBody(req).then(function(b){
+      var id = identityOf(b);
+      var dev = trim(b.deviceId);
+      if(id && id.role === "student"){
+        var key = presenceKey(id.room, id.nickname);
+        if(presence[key] && presence[key].deviceId === dev) delete presence[key];
+      }
+      send(res, 200, {ok: true});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
+    return;
+  }
+  if(p === "/api/attendance/window" && req.method === "GET"){
+    send(res, 200, {ok: true, window: db.attWindow || null, now: hhmmNow()});
+    return;
+  }
+  if(p === "/api/attendance/window" && req.method === "POST"){
+    readBody(req).then(function(b){
+      if(!validTeacherToken(b.token || b.teacherToken)){
+        send(res, 403, {ok: false, error: "仅教师端可发布签到/签退时段"}); return;
+      }
+      if(b.clear){
+        db.attWindow = null; persist();
+        send(res, 200, {ok: true, window: null}); return;
+      }
+      var w = {
+        enabled: b.enabled !== false,
+        inStart: trim(b.inStart), inEnd: trim(b.inEnd),
+        outStart: trim(b.outStart), outEnd: trim(b.outEnd),
+        updated_at: nowIso()
+      };
+      var checks = [["inStart",w.inStart], ["inEnd",w.inEnd], ["outStart",w.outStart], ["outEnd",w.outEnd]];
+      for(var i = 0; i < checks.length; i++){
+        if(checks[i][1] && !validHHMM(checks[i][1])){ send(res, 400, {ok: false, error: "时间格式应为 HH:MM"}); return; }
+      }
+      if(w.enabled && ((w.inStart && !w.inEnd) || (!w.inStart && w.inEnd) || (w.outStart && !w.outEnd) || (!w.outStart && w.outEnd))){
+        send(res, 400, {ok: false, error: "开始与结束时间需成对填写"}); return;
+      }
+      if(!w.inStart && !w.outStart && !w.outEnd){ send(res, 400, {ok: false, error: "请至少设置签到或签退时段"}); return; }
+      db.attWindow = w; persist();
+      send(res, 200, {ok: true, window: w});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
+    return;
+  }
   if(p === "/api/attendance/in" && req.method === "POST"){
     readBody(req).then(function(b){
       var id = identityOf(b);
       if(!id || id.role !== "student"){ send(res, 403, {ok: false, error: "仅学生端可签到"}); return; }
+      var win = inAttWindow(db.attWindow, "in");
+      if(!win.ok){
+        send(res, 403, {ok: false, error: "当前不在教师开放的签到时段（" + win.start + "–" + win.end + "），现在是 " + win.now, window: db.attWindow});
+        return;
+      }
       var deviceId = trim(b.deviceId);
       var nickname = trim(b.nickname || id.nickname);
       if(deviceId.length < 8 || !nickname){ send(res, 400, {ok: false, error: "缺少设备标识或姓名"}); return; }
@@ -413,6 +508,11 @@ function handleApi(req, res, url){
     readBody(req).then(function(b){
       var id = identityOf(b);
       if(!id || id.role !== "student"){ send(res, 403, {ok: false, error: "仅学生端可签退"}); return; }
+      var win = inAttWindow(db.attWindow, "out");
+      if(!win.ok){
+        send(res, 403, {ok: false, error: "当前不在教师开放的签退时段（" + win.start + "–" + win.end + "），现在是 " + win.now, window: db.attWindow});
+        return;
+      }
       var deviceId = trim(b.deviceId);
       var existing = db.attendance[deviceId];
       if(!existing){ send(res, 200, {ok: false, error: "本设备尚未签到"}); return; }
@@ -432,6 +532,17 @@ function handleApi(req, res, url){
   /* 聚合增量同步：教师端一次请求拿全弹幕/题目/考勤变化，避免多次全量请求造成卡顿 */
   if(p === "/api/sync" && req.method === "GET"){
     var sRoom = q.get("room") || "ISAD-2026";
+    /* 学生在线心跳：登记/续期占位（同一姓名只允许一台设备在线）；不抢占他人设备 */
+    if(q.get("role") === "student"){
+      var hbName = trim(q.get("name") || ""), hbDev = trim(q.get("deviceId") || "");
+      if(hbName && hbDev.length >= 8){
+        prunePresence();
+        var hbKey = presenceKey(sRoom, hbName), hbCur = presence[hbKey];
+        if(!hbCur || hbCur.deviceId === hbDev){
+          presence[hbKey] = {deviceId: hbDev, role: "student", room: sRoom, nickname: hbName, lastSeen: Date.now()};
+        }
+      }
+    }
     var sDm = parseInt(q.get("sinceDm"), 10) || 0;
     var sQ = parseInt(q.get("sinceQ"), 10) || 0;
     var sAtt = parseInt(q.get("sinceAtt"), 10) || 0;
@@ -449,6 +560,7 @@ function handleApi(req, res, url){
   }
   if(p === "/api/reset" && req.method === "POST"){
     db = emptyDb();
+    presence = {};
     persist();
     send(res, 200, {ok: true});
     return;

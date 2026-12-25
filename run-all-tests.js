@@ -52,7 +52,7 @@ log("ClassFlow 仓内一键复核（零外部依赖，不写线上云端）");
 log("=" .repeat(56));
 
 // 1. 全量 JS 语法检查
-group("[1/6] 全量 JS 语法检查（node --check）", function(){
+group("[1/7] 全量 JS 语法检查（node --check）", function(){
   const files = walk(ROOT).sort();
   const bad = [];
   for (const f of files) {
@@ -64,10 +64,10 @@ group("[1/6] 全量 JS 语法检查（node --check）", function(){
 
 // 2~5. 四套自动化测试
 const suites = [
-  ["[2/6] A1/A3 自动化验收 · tests/run-tests.js", "05-实施成果/tests/run-tests.js"],
-  ["[3/6] 真实名单导入验收 · tests/real-roster-test.js", "05-实施成果/tests/real-roster-test.js"],
-  ["[4/6] 应用首页与权限自检 · demo/verify-demo.js", "05-实施成果/demo/verify-demo.js"],
-  ["[5/6] 局域网端到端 · demo/verify-lan.js", "05-实施成果/demo/verify-lan.js"]
+  ["[2/7] A1/A3 自动化验收 · tests/run-tests.js", "05-实施成果/tests/run-tests.js"],
+  ["[3/7] 真实名单导入验收 · tests/real-roster-test.js", "05-实施成果/tests/real-roster-test.js"],
+  ["[4/7] 应用首页与权限自检 · demo/verify-demo.js", "05-实施成果/demo/verify-demo.js"],
+  ["[5/7] 局域网端到端 · demo/verify-lan.js", "05-实施成果/demo/verify-lan.js"]
 ];
 for (const [title, script] of suites) {
   group(title, function(){
@@ -79,8 +79,32 @@ for (const [title, script] of suites) {
   });
 }
 
-// 6. 红线检查：交付源码与页面不含明文课堂码、不引用真实云端 SDK
-group("[6/6] 红线检查（明文凭据 / 真实云端 SDK 引用）", function(){
+// 6. 方向 1：过程化课堂数据完整入仓校验（四类文本 + 字段口径 + 隐私边界）
+group("[6/7] 过程化课堂数据完整入仓校验（data/2026-12-25）", function(){
+  const dir = path.join(ROOT, "data/2026-12-25");
+  const names = ["ISAD-2026-roster.json", "ISAD-2026-attendance.json", "ISAD-2026-danmaku.json", "ISAD-2026-questions.json", "ISAD-2026-answers.json"];
+  const bad = [];
+  const parsed = {};
+  for (const n of names) {
+    const p = path.join(dir, n);
+    if (!fs.existsSync(p)) { bad.push("缺少 " + n); continue; }
+    try {
+      const j = JSON.parse(fs.readFileSync(p, "utf8"));
+      if (!j["字段口径"] || !j["来源"] || !j["隐私边界"]) bad.push(n + " 元数据不全");
+      parsed[n] = j;
+    } catch(e){ bad.push(n + " JSON 解析失败"); }
+  }
+  if (!fs.existsSync(path.join(dir, "README.md"))) bad.push("缺少 README.md 说明");
+  if (parsed["ISAD-2026-roster.json"] && parsed["ISAD-2026-roster.json"]["学生"].length !== 75) bad.push("名单非 75 条");
+  if (parsed["ISAD-2026-attendance.json"] && parsed["ISAD-2026-attendance.json"]["人数"].in < 1) bad.push("无签到记录");
+  if (parsed["ISAD-2026-danmaku.json"] && parsed["ISAD-2026-danmaku.json"]["记录"].length < 1) bad.push("无弹幕记录");
+  if (parsed["ISAD-2026-questions.json"] && parsed["ISAD-2026-questions.json"]["记录"].length !== 3) bad.push("题目非三类");
+  if (parsed["ISAD-2026-answers.json"] && parsed["ISAD-2026-answers.json"]["答卷"].length < 1) bad.push("无答卷记录");
+  return {ok: bad.length === 0, detail: bad.length ? bad.join(" | ") : "名单/考勤/弹幕/题目/答卷 5 份文本齐备且字段口径、来源与隐私边界完整"};
+});
+
+// 7. 红线检查：交付源码与页面不含明文课堂码、不引用真实云端 SDK
+group("[7/7] 红线检查（明文凭据 / 真实云端 SDK 引用）", function(){
   const targets = [
     "index.html",
     "05-实施成果/classflow.js",

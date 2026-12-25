@@ -38,6 +38,19 @@
     state.identity = null;
     try { localStorage.removeItem(ID_KEY); } catch(e){}
   }
+  /* 同课堂同姓名只允许一台设备在线：进入时占用、心跳续期、切换身份释放 */
+  function enterRoom(role, room, nickname){
+    var id = {role: role, room: trim(room) || CFG.defaultRoom, nickname: trim(nickname)};
+    return api("/api/enter", "POST", {identity: id, deviceId: getDeviceId()})
+      .then(function(d){ return {ok: !!(d && d.ok)}; })
+      .catch(function(e){ return {ok: false, error: (e && e.message) || "进入课堂失败"}; });
+  }
+  function leaveRoom(){
+    var id = state.identity;
+    if(!id) return Promise.resolve(true);
+    return api("/api/leave", "POST", {identity: id, deviceId: getDeviceId()})
+      .then(function(){ return true; }).catch(function(){ return false; });
+  }
   function roomOf(){ return (state.identity && state.identity.room) || CFG.defaultRoom; }
 
   /* 设备唯一标识：同一浏览器持久保存，用于防止同一设备以多个姓名签到 */
@@ -181,12 +194,26 @@
   function fetchAttendance(){
     return api("/api/attendance?room=" + encodeURIComponent(roomOf()), "GET");
   }
+  function fetchAttendanceWindow(){
+    return api("/api/attendance/window", "GET").then(function(d){ return d && d.window ? d.window : null; }).catch(function(){ return null; });
+  }
+  function saveAttendanceWindow(win){
+    var payload = Object.assign({}, win || {});
+    payload.token = getTeacherToken();
+    return api("/api/attendance/window", "POST", payload);
+  }
+  function fetchMyAnswers(room, name){
+    return api("/api/answers?room=" + encodeURIComponent(room || roomOf()) + "&name=" + encodeURIComponent(name || ""), "GET")
+      .catch(function(){ return []; });
+  }
   function sync(since){
     var s = since || {};
+    var me = state.identity;
     return api("/api/sync?room=" + encodeURIComponent(roomOf()) +
       "&sinceDm=" + (parseInt(s.dm, 10) || 0) +
       "&sinceQ=" + (parseInt(s.q, 10) || 0) +
-      "&sinceAtt=" + (parseInt(s.att, 10) || 0), "GET");
+      "&sinceAtt=" + (parseInt(s.att, 10) || 0) +
+      (me ? "&role=" + encodeURIComponent(me.role) + "&name=" + encodeURIComponent(me.nickname) + "&deviceId=" + encodeURIComponent(getDeviceId()) : ""), "GET");
   }
   function poll(task, ms){
     var timer = null, stopped = false;
@@ -217,6 +244,8 @@
     getIdentity: function(){ return state.identity; },
     setIdentity: setIdentity,
     clearIdentity: clearIdentity,
+    enterRoom: enterRoom,
+    leaveRoom: leaveRoom,
     setDemoCode: setDemoCode,
     hasDemoCode: hasDemoCode,
     hasTeacherSession: hasTeacherSession,
@@ -228,6 +257,9 @@
     checkIn: checkIn,
     checkOut: checkOut,
     fetchAttendance: fetchAttendance,
+    fetchAttendanceWindow: fetchAttendanceWindow,
+    saveAttendanceWindow: saveAttendanceWindow,
+    fetchMyAnswers: fetchMyAnswers,
     sync: sync,
     saveRoster: saveRoster,
     loadRoster: loadRoster,

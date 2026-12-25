@@ -1,0 +1,64 @@
+{
+  "课程": "信息系统分析与设计",
+  "课堂号": "ISAD-2026",
+  "数据日期": "2026-12-25",
+  "更新时间": "2026-12-25T11:10:37.390Z",
+  "来源": "本地自托管 server/lan-server.js 完整课堂流程自测导出；名单采用教师公开并经授权的 75 条真实名单（05-实施成果/tests/fixtures/来源说明.md，DSDH-ar/ISAD commit 422684c）；非线上生产数据",
+  "隐私边界": "原始名单的「班级」列未写入；弹幕与答卷使用真实姓名/昵称而非学号，不含身份证与联系方式；课堂码明文不入库",
+  "字段口径": [
+    "id",
+    "room",
+    "type(choice/judge/subjective)",
+    "stem",
+    "options",
+    "answer_index（教师端字段）",
+    "explanation（教师端字段）",
+    "published",
+    "created_at"
+  ],
+  "记录": [
+    {
+      "id": 1,
+      "room": "ISAD-2026",
+      "type": "choice",
+      "stem": "信息系统分析阶段的主要产出是？",
+      "options": [
+        "可行性分析报告",
+        "系统需求说明书",
+        "系统设计说明书"
+      ],
+      "answer_index": 1,
+      "explanation": "分析阶段形成需求规格说明",
+      "published": true,
+      "created_at": "2026-12-25T11:10:37.212Z",
+      "_说明": "归档文件含教师端答案字段；学生端 GET /api/questions 与 /api/sync 投影仍剔除 answer_index/explanation"
+    },
+    {
+      "id": 2,
+      "room": "ISAD-2026",
+      "type": "judge",
+      "stem": "课堂码验证成功后仍可重复使用。",
+      "options": [
+        "正确",
+        "错误"
+      ],
+      "answer_index": 1,
+      "explanation": "一次性课堂码验证后即作废",
+      "published": true,
+      "created_at": "2026-12-25T11:10:37.214Z",
+      "_说明": "归档文件含教师端答案字段；学生端 GET /api/questions 与 /api/sync 投影仍剔除 answer_index/explanation"
+    },
+    {
+      "id": 3,
+      "room": "ISAD-2026",
+      "type": "subjective",
+      "stem": "简述 A1 名单导入健壮性在课堂中的实际价值。",
+      "options": [],
+      "answer_index": 0,
+      "explanation": "提前发现重复/非法/缺省，避免考勤失真",
+      "published": true,
+      "created_at": "2026-12-25T11:10:37.215Z",
+      "_说明": "归档文件含教师端答案字段；学生端 GET /api/questions 与 /api/sync 投影仍剔除 answer_index/explanation"
+    }
+  ]
+}

@@ -369,3 +369,29 @@
 
 - 仓内回归：`npm test` → 6/6 组通过（11 个 JS 语法、12/12、15/15、73/73、72/72、9 个交付文件红线检查），证据见 `05-实施成果/tests/evidence/all-tests-output.txt`。
 - 安全边界不变：一次性课堂码仍只存 SHA-256 哈希、验证成功即作废，不可重放；非原教师设备无法恢复教师端。
+
+## [1.7.0-w16] - 2026-12-25 — 独立主页面、答题确认、教师时段、学生历史恢复与同姓名单设备在线
+
+用户反馈：教师端/学生端仍像悬浮窗且容易退出；教师标注学生请假/缺勤不够简洁迅速、不能第一时间回显到教师主页面；学生答题容易误触需要确认按钮；发布弹幕后教师与学生都要能看到；教师需要发布签到/签退允许时间段，非该时间段学生不能签到/签退；学生退出后历史丢失；不同设备可用同一姓名进入，要求同一姓名只能一台设备在线。
+
+### 改动文件
+
+| 文件 | 改动类型 | 改动原因 |
+| --- | --- | --- |
+| `05-实施成果/classflow.js` | 修改 | 教师端/学生端改为独立主页面 `#cfLivePage`（`openLivePage/closeLivePage/ensureLivePage`），进入即全屏主视图、头部显示角色与「返回首页」，替代悬浮窗；首页角标按主页面可见性显示「教师端在线 / 学生端在线」；教师面板新增「签到/签退时段」发布与清除；新增一键考勤标注（`renderQm*`/`renderQuickMark`/`setAttendanceStatus`）即时回显；学生端显示时段提示；答题改为「先点选 → 确认提交」防误触，提交后禁用；学生历史记录 `HISTORY_KEY` 本地存档 + 服务端按姓名补回（`myHistory/refreshStudentHistoryFromServer`）；弹幕层 `ensureDanmakuLayer()` 在共享模式自动显示，教师弹幕同样飘屏；进入/切换身份调用 `enterRoom/leaveRoom` 校验在线占位。 |
+| `server/lan-server.js` | 修改 | 新增 `GET/POST /api/attendance/window`（写需教师令牌、HH:MM 校验、起止成对、支持跨零点），`/api/attendance/in|out` 在开放时段外返回 403；新增 `POST /api/enter`（同一姓名仅一台设备在线，其他设备 409）与 `POST /api/leave`（切换身份释放），`/api/sync` 心跳续期但不抢占他人占位；`/api/answers?room=&name=` 支持按姓名取回本人答卷；`/api/reset` 同步清空内存占位；`/api/hello` 返回 `teacherSessionValid`。 |
+| `05-实施成果/demo/lan-cloud.js` | 修改 | 新增 `enterRoom/leaveRoom/fetchAttendanceWindow/saveAttendanceWindow/fetchMyAnswers`，`sync()` 透传角色/姓名/设备；请求自动附加 `sharecode`。 |
+| `05-实施成果/demo/mock-cloud.js` | 修改 | 单机模式补齐同名接口与内存 `presence`、签到/签退时段校验、按姓名取答卷，保持三种运行形态接口一致。 |
+| `05-实施成果/demo/classflow-demo.css` | 修改 | 新增独立主页面、角标、时段发布、一键考勤、答题确认、学生历史与弹幕层样式。 |
+| `index.html` | 修改 | 教师端/学生端入口改为进入独立主页面；内联提示与「刷新课堂状态」；原教师一键恢复。 |
+| `05-实施成果/tests/export-classroom-data.js` | 新增 | 零依赖导出器：自动启动临时 `lan-server.js` 跑设码→验码→名单→签到/签退→弹幕→选择/判断/主观三类题→作答全流程，导出 `data/<日期>/` 5 份 JSON。 |
+| `data/2026-12-25/` | 新增 | 四类过程数据入仓：`ISAD-2026-roster.json`、`ISAD-2026-attendance.json`、`ISAD-2026-danmaku.json`、`ISAD-2026-questions.json`、`ISAD-2026-answers.json` 与 `README.md`（路径、字段口径、提交频率、冲突处理与隐私边界）；沿用教师授权的 75 条真实名单。 |
+| `run-all-tests.js` | 修改 | 扩为 7 组：新增第 6 组过程化课堂数据完整入仓校验，红线检查顺延为第 7 组。 |
+| `05-实施成果/demo/verify-lan.js` | 修改 | 新增在线占位 409/释放、教师发布与清除签到签退时段、时段外 403、按姓名恢复答卷、接口齐备扩展等断言（96/96）。 |
+| `04-详细设计.md` / `06-测试报告.md` / `07-部署交付.md` / `08-AI交互过程证明.md` / `server/README.md` | 修改 | 补 §4.6 课堂秩序与公平性补强、REG-08 96/96、D7 版本与 I-26、D8 §5.14、教师设备恢复说明。 |
+
+### 验证
+
+- 仓内回归：`npm test` → 7/7 组通过（12 个 JS 语法、12/12、15/15、73/73、96/96、数据入仓校验、9 个交付文件红线检查），证据见 `05-实施成果/tests/evidence/all-tests-output.txt`。
+- 数据导出：`node 05-实施成果/tests/export-classroom-data.js` → `data/2026-12-25/` 5 份 JSON + README。
+- 在线共享链接仍为历史发布版本，需用户明确同意后再覆盖发布。

@@ -25,7 +25,8 @@
   var state = {
     identity: null,
     usedTeacherCodes: [],
-    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
+    presence: {},
+    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
   };
 
   function trim(v){ return String(v == null ? "" : v).trim(); }
@@ -210,6 +211,26 @@
     return Promise.resolve(rows);
   }
 
+  function enterRoom(role, room, nickname){
+    if(role === "student"){
+      var key = (trim(room) || CFG.defaultRoom) + "::" + trim(nickname);
+      var dev = getDeviceId();
+      var cur = state.presence[key];
+      if(cur && cur.deviceId !== dev && Date.now() - cur.lastSeen < 30000){
+        return Promise.resolve({ok: false, error: "姓名「" + trim(nickname) + "」已在另一台设备进入课堂，同一姓名只允许一台设备在线"});
+      }
+      state.presence[key] = {deviceId: dev, lastSeen: Date.now()};
+    }
+    return Promise.resolve({ok: true});
+  }
+  function leaveRoom(){
+    var id = state.identity;
+    if(id && id.role === "student"){
+      var key = (id.room || CFG.defaultRoom) + "::" + id.nickname;
+      if(state.presence[key] && state.presence[key].deviceId === getDeviceId()) delete state.presence[key];
+    }
+    return Promise.resolve(true);
+  }
   var DEVICE_KEY = "isad_classflow_device_id_v1";
   function getDeviceId(){
     try {
@@ -240,8 +261,39 @@
       seq: d.seq.attendance || 0
     };
   }
+  function hhmmNow(){ var d = new Date(); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+  function inWindow(action){
+    var w = state.data.attWindow;
+    if(!w || !w.enabled) return {ok: true};
+    var s = action === "out" ? w.outStart : w.inStart;
+    var e = action === "out" ? w.outEnd : w.inEnd;
+    if(!s || !e) return {ok: true};
+    var now = hhmmNow();
+    var pass = s <= e ? (now >= s && now <= e) : (now >= s || now <= e);
+    return pass ? {ok: true} : {ok: false, start: s, end: e, now: now};
+  }
+  function fetchAttendanceWindow(){ return Promise.resolve(state.data.attWindow || null); }
+  function saveAttendanceWindow(win){
+    if(win && win.clear){ state.data.attWindow = null; persist(); return Promise.resolve({ok: true, window: null}); }
+    var w = {
+      enabled: win.enabled !== false,
+      inStart: trim(win.inStart), inEnd: trim(win.inEnd),
+      outStart: trim(win.outStart), outEnd: trim(win.outEnd),
+      updated_at: new Date().toISOString()
+    };
+    state.data.attWindow = w; persist();
+    return Promise.resolve({ok: true, window: w});
+  }
+  function fetchMyAnswers(room, name){
+    return Promise.resolve(state.data.answers
+      .filter(function(r){ return r.room === (room || roomOf()) && r.display_name === name; })
+      .sort(function(a, b){ return a.id - b.id; }).slice(0, 500)
+      .map(function(r){ return {id: r.id, question_id: r.question_id, display_name: r.display_name, choice: r.choice, text: r.text || "", created_at: r.created_at}; }));
+  }
   function checkIn(nickname){
     if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签到"});
+    var w = inWindow("in");
+    if(!w.ok) return Promise.resolve({ok: false, error: "当前不在教师开放的签到时段（" + w.start + "–" + w.end + "），现在是 " + w.now});
     var dev = getDeviceId(), name = trim(nickname || state.identity.nickname);
     var d = state.data;
     if(!d.attendance) d.attendance = {};
@@ -260,6 +312,8 @@
   }
   function checkOut(){
     if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签退"});
+    var w = inWindow("out");
+    if(!w.ok) return Promise.resolve({ok: false, error: "当前不在教师开放的签退时段（" + w.start + "–" + w.end + "），现在是 " + w.now});
     var dev = getDeviceId(), d = state.data;
     var existing = (d.attendance || {})[dev];
     if(!existing) return Promise.resolve({ok: false, error: "本设备尚未签到"});
@@ -316,6 +370,8 @@
     getIdentity: function(){ return state.identity; },
     setIdentity: setIdentity,
     clearIdentity: clearIdentity,
+    enterRoom: enterRoom,
+    leaveRoom: leaveRoom,
     setDemoCode: setDemoCode,
     hasDemoCode: hasDemoCode,
     hasTeacherSession: hasTeacherSession,
@@ -327,6 +383,9 @@
     checkIn: checkIn,
     checkOut: checkOut,
     fetchAttendance: fetchAttendance,
+    fetchAttendanceWindow: fetchAttendanceWindow,
+    saveAttendanceWindow: saveAttendanceWindow,
+    fetchMyAnswers: fetchMyAnswers,
     sync: sync,
     saveRoster: saveRoster,
     loadRoster: loadRoster,

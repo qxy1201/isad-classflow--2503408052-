@@ -1,0 +1,83 @@
+{
+  "课程": "信息系统分析与设计",
+  "课堂号": "ISAD-2026",
+  "数据日期": "2026-12-25",
+  "更新时间": "2026-12-25T11:10:37.390Z",
+  "来源": "本地自托管 server/lan-server.js 完整课堂流程自测导出；名单采用教师公开并经授权的 75 条真实名单（05-实施成果/tests/fixtures/来源说明.md，DSDH-ar/ISAD commit 422684c）；非线上生产数据",
+  "隐私边界": "原始名单的「班级」列未写入；弹幕与答卷使用真实姓名/昵称而非学号，不含身份证与联系方式；课堂码明文不入库",
+  "字段口径": [
+    "deviceId（去重锚点）",
+    "nickname（首次绑定的姓名）",
+    "room",
+    "inTime",
+    "outTime"
+  ],
+  "人数": {
+    "in": 2,
+    "out": 1,
+    "total": 3
+  },
+  "签到名单": [
+    {
+      "deviceId": "export-student-device-01",
+      "nickname": "李美琪",
+      "room": "ISAD-2026",
+      "inTime": "2026-12-25T11:10:37.179Z",
+      "ts": 1798197037179
+    },
+    {
+      "deviceId": "export-student-device-02",
+      "nickname": "胡敏",
+      "room": "ISAD-2026",
+      "inTime": "2026-12-25T11:10:37.181Z",
+      "ts": 1798197037181
+    }
+  ],
+  "签退名单": [
+    {
+      "deviceId": "export-student-device-03",
+      "nickname": "徐吉涛",
+      "room": "ISAD-2026",
+      "inTime": "2026-12-25T11:10:37.183Z",
+      "outTime": "2026-12-25T11:10:37.185Z"
+    }
+  ],
+  "考勤流水": [
+    {
+      "id": 4,
+      "deviceId": "export-student-device-03",
+      "nickname": "徐吉涛",
+      "room": "ISAD-2026",
+      "action": "out",
+      "time": "2026-12-25T11:10:37.185Z",
+      "ts": 1798197037186
+    },
+    {
+      "id": 3,
+      "deviceId": "export-student-device-03",
+      "nickname": "徐吉涛",
+      "room": "ISAD-2026",
+      "action": "in",
+      "time": "2026-12-25T11:10:37.183Z",
+      "ts": 1798197037183
+    },
+    {
+      "id": 2,
+      "deviceId": "export-student-device-02",
+      "nickname": "胡敏",
+      "room": "ISAD-2026",
+      "action": "in",
+      "time": "2026-12-25T11:10:37.181Z",
+      "ts": 1798197037181
+    },
+    {
+      "id": 1,
+      "deviceId": "export-student-device-01",
+      "nickname": "李美琪",
+      "room": "ISAD-2026",
+      "action": "in",
+      "time": "2026-12-25T11:10:37.179Z",
+      "ts": 1798197037179
+    }
+  ]
+}

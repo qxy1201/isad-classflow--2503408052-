@@ -190,6 +190,48 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     r = await req("GET", "/api/sync?room=ISAD-2026&sinceDm=9999&sinceQ=9999&sinceAtt=9999");
     ok("聚合同步按增量游标返回空集", r.json.danmaku.length === 0 && r.json.questions.length === 0 && r.json.attendance === null);
 
+    /* 同一姓名只允许一台设备在线 */
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-1"});
+    ok("学生首次进入占位成功", r.status === 200 && r.json.ok === true);
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-2"});
+    ok("同姓名另一设备进入被拒绝", r.status === 409 && r.json.ok === false);
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-1"});
+    ok("同设备刷新重进允许", r.status === 200 && r.json.ok === true);
+    r = await req("GET", "/api/sync?room=ISAD-2026&role=student&name=" + encodeURIComponent("在线同学") + "&deviceId=dev-online-2");
+    ok("心跳不能抢占他人占位", r.status === 200);
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-2"});
+    ok("占位仍被原设备持有", r.status === 409);
+    r = await req("POST", "/api/leave", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-1"});
+    ok("切换身份释放占位", r.json.ok === true);
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-2"});
+    ok("释放后另一设备可用同姓名进入", r.status === 200 && r.json.ok === true);
+
+    /* 教师发布签到/签退允许时间段 */
+    const now = new Date();
+    const hm = x => ("0" + x.getHours()).slice(-2) + ":" + ("0" + x.getMinutes()).slice(-2);
+    const t1 = new Date(now.getTime() - 10 * 60000), t2 = new Date(now.getTime() + 10 * 60000);
+    const c1 = new Date(now.getTime() + 3 * 3600000), c2 = new Date(now.getTime() + 4 * 3600000);
+    r = await req("POST", "/api/attendance/window", {inStart: hm(t1), inEnd: hm(t2)});
+    ok("无教师令牌不能发布签到时段", r.status === 403);
+    r = await req("POST", "/api/attendance/window", {token: resumedToken, enabled: true, inStart: hm(c1), inEnd: hm(c2), outStart: hm(c1), outEnd: hm(c2)});
+    ok("教师可发布签到/签退时段", r.status === 200 && r.json.ok === true);
+    r = await req("POST", "/api/attendance/in", {identity: student, deviceId: "dev-window-1", nickname: "时段同学"});
+    ok("非开放时段签到被拒绝", r.status === 403 && r.json.ok === false && /不在/.test(r.json.error));
+    r = await req("POST", "/api/attendance/window", {token: resumedToken, enabled: true, inStart: hm(t1), inEnd: hm(t2), outStart: hm(t1), outEnd: hm(t2)});
+    ok("教师可改开放时段为当前时间", r.status === 200);
+    r = await req("GET", "/api/attendance/window");
+    ok("时段时间可读取且当前生效", r.json.ok === true && r.json.window && r.json.window.inStart === hm(t1));
+    r = await req("POST", "/api/attendance/in", {identity: student, deviceId: "dev-window-1", nickname: "时段同学"});
+    ok("开放时段内签到成功", r.status === 200 && r.json.ok === true);
+    r = await req("POST", "/api/attendance/window", {token: resumedToken, clear: true});
+    ok("教师可清除时段限制", r.status === 200 && r.json.window === null);
+
+    /* 学生历史恢复：按姓名取回本人答卷 */
+    r = await req("GET", "/api/answers?room=ISAD-2026&name=" + encodeURIComponent(student.nickname));
+    ok("我的答题记录可按姓名恢复", r.status === 200 && Array.isArray(r.json) && r.json.length >= 2 &&
+      r.json.every(function(x){ return x.display_name === student.nickname; }) &&
+      r.json.some(function(x){ return x.text === "我的文字作答"; }));
+
     r = await req("POST", "/api/reset", {});
     ok("重置接口清空数据", r.json.ok === true);
     r = await req("GET", "/api/danmaku?room=ISAD-2026&since=0");
@@ -205,7 +247,9 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     [
       "ready","getIdentity","setIdentity","clearIdentity","checkTeacherCode",
       "sendDanmaku","fetchDanmaku","hideDanmaku","publishQuestion","fetchQuestions",
-      "withdrawQuestion","submitAnswer","fetchAnswers","poll","clearAll"
+      "withdrawQuestion","submitAnswer","fetchAnswers","poll","clearAll",
+      "enterRoom","leaveRoom","fetchAttendanceWindow","saveAttendanceWindow","fetchMyAnswers",
+      "canResumeTeacher","resumeTeacher","sync","hasTeacherSession"
     ].forEach(function(m){ ok("接口齐备: " + m, typeof L[m] === "function"); });
 
     console.log("\n局域网端到端测试结果：" + pass + " 通过 / " + fail + " 失败");
