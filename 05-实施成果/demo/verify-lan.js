@@ -88,6 +88,14 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
 
     r = await req("POST", "/api/code/check", {code: CODE});
     ok("正确课堂码通过", r.json.ok === true);
+    const teacherToken = r.json.token;
+    ok("教师校验返回会话令牌", typeof teacherToken === "string" && teacherToken.length >= 16);
+    r = await req("POST", "/api/roster", {roster: '{"学生":[{"学号":"2503408052","姓名":"瞿欣媛"}]}'});
+    ok("无教师令牌保存名单被拒", r.status === 403);
+    r = await req("POST", "/api/roster", {token: teacherToken, roster: '{"学生":[{"学号":"2503408052","姓名":"瞿欣媛"}]}'});
+    ok("教师令牌可保存名单", r.status === 200 && r.json.ok === true);
+    r = await req("GET", "/api/roster");
+    ok("名单可由服务端共享读取", r.status === 200 && !!r.json.roster && r.json.roster.indexOf("2503408052") > -1);
     r = await req("POST", "/api/code/check", {code: CODE});
     ok("同一课堂码第二次被拒（一次性）", r.json.ok === false);
     r = await req("POST", "/api/code/check", {code: "wrong-code"});

@@ -6,8 +6,9 @@
 
 | 模式 | 启动方式 | 数据位置 | 适用 |
 |---|---|---|---|
-| 本地演示 / Pages | 双击 `index.html`，或打开 `qxy1201.github.io/...` | 当前浏览器 localStorage | 交作业、判卷复核、单机现场演示 |
-| 局域网课堂 | 教师机双击 `ClassFlow.cmd` | 教师机 `server/lan-db.json` | 全班同 Wi-Fi 实时互动 |
+| 在线共享（推荐） | 打开 `https://classflow-demo.app.workbuddy.host/?sharecode=TBPLQZ6FNU` | 在线服务端 `server/lan-db.json` | 全班不限网络一起参与，类似老师给的 `http://10.140.133.42:8080/index.html` |
+| 局域网自托管 | 教师机双击 `ClassFlow.cmd` | 教师机 `server/lan-db.json` | 全班同 Wi-Fi 实时互动 |
+| 本地单机体验 / Pages | 双击 `index.html`，或打开 `qxy1201.github.io/...` | 当前浏览器 localStorage | 交作业、判卷复核、离线体验 |
 
 两种模式**共享同一套页面与 A1/A3 改进**，都不写课程组线上云端生产数据（任务书红线）。
 
@@ -19,8 +20,10 @@
    - 教师本机：`http://localhost:8080/index.html`
    - 学生端：`http://<教师机局域网IP>:8080/index.html`（如 `http://10.140.133.42:8080/index.html`）
 4. 把学生端地址发到班级群或投影展示；首次运行 Windows 防火墙弹窗点「允许访问（专用网络）」。
-5. 教师在本页左侧「现场演示」区设定一次性课堂码，再用「互动 → 教师」输码进入；学生各自进入后即可发弹幕、答题。
+5. **教师先打开首页**在「教师端」设定一次性课堂码并进入，点「导入名单」粘贴或选文件；再把同一网址发给学生，学生选「学生端」填课堂号与昵称即可发弹幕、答题，无需导入名单。
 6. 下课后在窗口按 `Ctrl+C` 停止。数据已原子写入 `server/lan-db.json`，下次启动自动加载。
+
+**在线发布说明**：本服务端监听 `PORT` 并绑定 `0.0.0.0`，可作为单端口 HTTP 服务直接发布；分享平台要求所有静态资源与 `/api/*` 请求携带 `sharecode`，`index.html` 与 `lan-cloud.js` 已自动透传当前访问码。已设定课堂码后重设需凭教师会话令牌（`/api/code/check` 成功后签发），名单 `GET/POST /api/roster` 的写操作同样需要该令牌。
 
 > 端口被占用时可用 `set PORT=8081` 再运行脚本。
 

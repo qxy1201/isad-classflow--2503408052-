@@ -4,7 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ClassFlow · 课堂互动｜瞿欣媛 2503408052</title>
-  <link rel="stylesheet" href="05-实施成果/demo/classflow-demo.css">
+  <script>
+  (function(){
+    var m = /[?&]sharecode=([^&]+)/.exec(location.search);
+    window.__CF_SUF = m ? "?sharecode=" + encodeURIComponent(decodeURIComponent(m[1])) : "";
+    document.write('<link rel="stylesheet" href="05-实施成果/demo/classflow-demo.css' + window.__CF_SUF + '">');
+  })();
+  </script>
 </head>
 <body>
   <header class="sitebar">
@@ -41,7 +47,6 @@
           <label id="codeLabel"><span id="codeLabelText">设定本次课堂码</span><input id="tCode" type="password" autocomplete="off" placeholder="首次使用请设定，仅存哈希、明文不入库" required></label>
           <p class="role-hint" id="codeHint">课堂码由教师线下告知学生，同一码本会话仅可使用一次；名单导入仅限通过验证的教师端。</p>
           <button class="role-btn" id="tSubmit" type="submit">设定课堂码并进入教师端</button>
-          <button class="role-link" id="btnResetCode" type="button" hidden>重设课堂码（仅教师本机可用）</button>
         </form>
       </section>
 
@@ -65,11 +70,11 @@
     <section class="help-strip" id="help">
       <h3>如何投入课堂使用</h3>
       <div class="help-grid" id="helpGrid">
-        <div><b>① 教师机启动服务</b><span>在教师机仓库根目录运行 <code>ClassFlow.cmd</code>（或 <code>npm start</code>），终端会打印同 Wi-Fi 访问地址。</span></div>
-        <div><b>② 教师端设码并导入名单</b><span>教师本机打开首页，设定课堂码后进入教师端，点「导入名单」粘贴或选择名单文件；A1 逐行校验后确认导入。</span></div>
-        <div><b>③ 学生扫码/输网址进入</b><span>全班连同一 Wi-Fi，访问 <code>http://&lt;教师机IP&gt;:8080/index.html</code>，选学生端填课堂号与昵称即可互动。</span></div>
+        <div><b>① 教师先打开本网址</b><span>首次使用由教师设定一次性课堂码（仅存哈希、明文不入库），再把这个网址发给大家。</span></div>
+        <div><b>② 教师端导入名单</b><span>验证进入教师端后点「导入名单」，粘贴或选文件；A1 逐行校验并给出「成功 / 跳过」汇总，名单保存在服务端。</span></div>
+        <div><b>③ 大家打开同一网址参与</b><span>选学生端填课堂号与昵称即可发弹幕、看题作答，无需装软件、不限网络；数据每 2 秒自动同步。</span></div>
       </div>
-      <p class="help-foot" id="runStatus">当前为单机模式：双击本页也可单人体验，但数据只留在浏览器本机；多人上课请按上面第 ① 步启动服务。</p>
+      <p class="help-foot" id="runStatus">当前为在线共享模式：所有人打开同一个网址，弹幕、题目与答卷由服务端共享；名单仅教师端导入与查看。</p>
       <details class="doc-links">
         <summary>课程作业材料（D1–D8 与复核入口）</summary>
         <p>自建仓库 <a href="https://github.com/qxy1201/isad-classflow--2503408052-" target="_blank" rel="noopener noreferrer">qxy1201/isad-classflow--2503408052-</a> ·
@@ -82,10 +87,21 @@
 
   <footer class="footer">ClassFlow · 信息系统分析与设计期末上机 · 瞿欣媛 2503408052</footer>
 
-  <script src="05-实施成果/demo/mock-cloud.js"></script>
-  <script src="05-实施成果/classflow.js"></script>
   <script>
   (function(){
+    var s = window.__CF_SUF || "";
+    document.write('<script src="05-实施成果/demo/mock-cloud.js' + s + '"><\/script>');
+    document.write('<script src="05-实施成果/classflow.js' + s + '"><\/script>');
+  })();
+  </script>
+  <script>
+  (function(){
+    var suf = window.__CF_SUF || "";
+    if(suf){
+      Array.prototype.forEach.call(document.querySelectorAll(".doc-links a[href^='0'],.doc-links a[href^='server']"), function(a){
+        if(a.href.indexOf("http") !== 0) a.setAttribute("href", a.getAttribute("href") + suf);
+      });
+    }
     var C = window.ClassFlowCloud;
     var CF = window.ClassFlow;
     var badge = document.getElementById("modeBadge");
@@ -93,26 +109,26 @@
     var codeInput = document.getElementById("tCode");
     var codeHint = document.getElementById("codeHint");
     var tSubmit = document.getElementById("tSubmit");
-    var btnReset = document.getElementById("btnResetCode");
     var runStatus = document.getElementById("runStatus");
     var isLan = !!(C && C.mode === "lan");
     var hasCode = false;
 
-    badge.textContent = isLan ? "局域网课堂" : "单机模式";
+    badge.textContent = isLan ? "在线共享课堂" : "单机体验";
     badge.className = "mode-badge " + (isLan ? "lan" : "local");
     if(isLan){
-      runStatus.innerHTML = "当前为局域网共享模式：全班数据汇聚到教师机，名单与课堂码由教师端管理；学生端仅发弹幕与作答。";
+      runStatus.innerHTML = "当前为在线共享模式：所有人打开同一个网址，弹幕、题目与答卷由服务端共享；名单仅教师端导入与查看。";
+    } else {
+      runStatus.innerHTML = "当前为单机体验：数据只留在浏览器本机；多人上课请打开已发布的在线网址。";
     }
 
     function setCodeState(yes){
       hasCode = !!yes;
       codeLabel.textContent = hasCode ? "教师一次性课堂码" : "设定本次课堂码";
-      codeInput.placeholder = hasCode ? "输入已设定的课堂码，本会话仅用一次" : "首次使用请设定，仅存哈希、明文不入库";
+      codeInput.placeholder = hasCode ? "输入已设定的课堂码，本会话仅用一次" : "首次使用由教师设定，仅存哈希、明文不入库";
       codeHint.textContent = hasCode
-        ? "课堂码已设定且仅保存哈希；请在教师机输入该码验证进入，或点击下方按钮重设。"
-        : "课堂码由教师线下告知学生，同一码本会话仅可使用一次；名单导入仅限通过验证的教师端。";
+        ? "课堂码已设定且仅保存哈希；验证进入教师端后可在工作台重设。名单导入仅限教师端。"
+        : "请先由教师设定课堂码（仅存哈希、一次性使用），再把这个网址发给大家；名单导入仅限教师端。";
       tSubmit.textContent = hasCode ? "验证并进入教师端" : "设定课堂码并进入教师端";
-      btnReset.hidden = !hasCode;
     }
     Promise.resolve(C && C.hasDemoCode ? C.hasDemoCode() : false)
       .then(setCodeState).catch(function(){ setCodeState(false); });
@@ -135,16 +151,6 @@
         if(!ok) throw new Error("课堂码错误或本会话已使用，请重新设定");
         return CF.enterAs("teacher", room, name);
       }).catch(function(err){ fail(err.message || "进入教师端失败"); });
-    });
-
-    btnReset.addEventListener("click", function(){
-      var code = codeInput.value.trim();
-      if(!code){ fail("请填写新的课堂码"); return; }
-      C.setDemoCode(code).then(function(ok){
-        if(!ok){ fail("仅教师本机可重设课堂码"); return; }
-        setCodeState(true);
-        alert("课堂码已重设，现在可用该码验证进入教师端。");
-      }).catch(function(){ fail("仅教师本机可重设课堂码"); });
     });
 
     document.getElementById("studentForm").addEventListener("submit", function(e){

@@ -571,6 +571,15 @@
     function dispatch(a){
       if(!a) return;
       if(a === "gatePass"){ verifyGate(); return; }
+      if(a === "resetCode"){
+        var next = prompt("请输入新的教师课堂码（仅存哈希、一次性使用）");
+        if(!next || !next.trim() || !cloud()) return;
+        cloud().setDemoCode(next.trim()).then(function(ok){
+          toast(ok ? "课堂码已重设，请用新码重新验证进入教师端" : "重设失败", ok ? "" : "warn");
+          if(ok){ cloud().clearIdentity(); stopLiveSync(); closeModal(); }
+        });
+        return;
+      }
       if(TEACHER_ACTIONS.indexOf(a) > -1 && !isTeacher()){
         requireTeacher(function(){ dispatch(a); });
         return;
@@ -798,6 +807,9 @@
     var json = rosterJson();
     downloadJson(json);
     showImportSuccess(added, json, skipped, filledMajor);
+    if(cloud() && typeof cloud().saveRoster === "function"){
+      cloud().saveRoster(json).catch(function(){});
+    }
   }
   function showImportSuccess(added, json, skipped, filledMajor){
     var m = state.modal;
@@ -983,10 +995,26 @@
       return ok;
     });
   }
+  function restoreTeacherRoster(){
+    if(!cloud() || typeof cloud().loadRoster !== "function") return;
+    cloud().loadRoster().then(function(txt){
+      if(!txt) return;
+      var obj = null;
+      try { obj = JSON.parse(txt); } catch(e){ return; }
+      if(obj && Array.isArray(obj.学生)){
+        state.roster = {
+          课程: obj.课程 || "信息系统分析与设计",
+          更新时间: obj.更新时间 || "",
+          学生: obj.学生
+        };
+        saveLocal();
+      }
+    }).catch(function(){});
+  }
   function enterAs(role, room, name){
     if(!hasCloud()){ toast("互动模块未加载", "warn"); return Promise.resolve(false); }
     return Promise.resolve(cloud().setIdentity(role, room, name)).then(function(){
-      if(role === "teacher"){ state.teacherUnlocked = true; syncDockByRole(); }
+      if(role === "teacher"){ state.teacherUnlocked = true; syncDockByRole(); restoreTeacherRoster(); }
       startLiveSync();
       openLivePanel();
       toast("已进入" + (role === "teacher" ? "教师端" : "学生端") + "：" + (room || cloud().config.defaultRoom));
@@ -1032,7 +1060,7 @@
   }
   function enterLiveAs(role, room, name){
     cloud().setIdentity(role, room, name);
-    if(role === "teacher"){ state.teacherUnlocked = true; syncDockByRole(); }
+    if(role === "teacher"){ state.teacherUnlocked = true; syncDockByRole(); restoreTeacherRoster(); }
     startLiveSync();
     openLivePanel();
     toast("已进入课堂：" + (room || cloud().config.defaultRoom));
@@ -1117,6 +1145,7 @@
     var foot =
       '<button type="button" class="cf-btn ghost" data-cf-modal="import">导入名单</button>' +
       '<button type="button" class="cf-btn ghost" data-cf-modal="roster">查看名单</button>' +
+      '<button type="button" class="cf-btn ghost" data-cf-modal="resetCode">重设课堂码</button>' +
       '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>';
     openModal("课堂互动 · 教师端", body, foot);
     refreshTeacherList();

@@ -85,6 +85,17 @@
     });
   }
 
+  var ROSTER_KEY = "isad_classflow_roster_v1";
+  function getTeacherToken(){ return "local-teacher-session"; }
+  function saveRoster(json){
+    try { localStorage.setItem(ROSTER_KEY, String(json == null ? "" : json)); } catch(e){}
+    return Promise.resolve(true);
+  }
+  function loadRoster(){
+    try { return Promise.resolve(localStorage.getItem(ROSTER_KEY) || null); }
+    catch(e){ return Promise.resolve(null); }
+  }
+
   function roomOf(){ return (state.identity && state.identity.room) || CFG.defaultRoom; }
   function loadIdentity(){
     try {
@@ -219,6 +230,9 @@
     setDemoCode: setDemoCode,
     hasDemoCode: hasDemoCode,
     checkTeacherCode: checkTeacherCode,
+    getTeacherToken: getTeacherToken,
+    saveRoster: saveRoster,
+    loadRoster: loadRoster,
     sendDanmaku: sendDanmaku,
     fetchDanmaku: fetchDanmaku,
     hideDanmaku: hideDanmaku,

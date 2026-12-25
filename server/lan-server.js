@@ -30,7 +30,7 @@ function emptyDb(){
   return {
     danmaku: [], questions: [], answers: [],
     seq: {danmaku: 0, questions: 0, answers: 0},
-    code: null, usedCodes: []
+    code: null, usedCodes: [], sessions: [], roster: null
   };
 }
 
@@ -159,14 +159,21 @@ function handleApi(req, res, url){
     return;
   }
   if(p === "/api/code" && req.method === "POST"){
-    var peer = req.socket.remoteAddress || "";
-    var localOnly = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
-    if(!localOnly){ send(res, 403, {error: "仅教师本机可设定课堂码"}); return; }
     readBody(req).then(function(b){
       var code = trim(b.code);
       if(!code){ send(res, 400, {error: "课堂码不能为空"}); return; }
+      var peer = req.socket.remoteAddress || "";
+      var localOnly = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+      /* 首次设定：教师先打开即可设定；已设定后：仅教师本机或持教师会话 token 可重设 */
+      if(db.code && !localOnly){
+        var token = trim(b.token || b.teacherToken);
+        if(!token || db.sessions.indexOf(token) === -1){
+          send(res, 403, {error: "仅教师端可重设课堂码，请先通过原课堂码验证"}); return;
+        }
+      }
       db.code = {algo: "sha256", hash: sha256(code)};
       db.usedCodes = [];
+      db.sessions = [];
       persist();
       send(res, 200, {ok: true});
     }).catch(function(e){ send(res, 400, {error: e.message}); });
@@ -181,6 +188,25 @@ function handleApi(req, res, url){
         send(res, 200, {ok: false}); return;
       }
       db.usedCodes.push(hash);
+      var token = crypto.randomBytes(16).toString("hex");
+      db.sessions.push(token);
+      db.sessions = db.sessions.slice(-20);
+      persist();
+      send(res, 200, {ok: true, token: token});
+    }).catch(function(e){ send(res, 400, {error: e.message}); });
+    return;
+  }
+  if(p === "/api/roster" && req.method === "GET"){
+    send(res, 200, {roster: db.roster || null});
+    return;
+  }
+  if(p === "/api/roster" && req.method === "POST"){
+    readBody(req).then(function(b){
+      var token = trim(b.token || b.teacherToken);
+      if(!token || db.sessions.indexOf(token) === -1){
+        send(res, 403, {error: "仅教师端可保存名单"}); return;
+      }
+      db.roster = typeof b.roster === "string" ? b.roster.slice(0, 2000000) : null;
       persist();
       send(res, 200, {ok: true});
     }).catch(function(e){ send(res, 400, {error: e.message}); });

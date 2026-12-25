@@ -10,6 +10,7 @@
   "use strict";
 
   var ID_KEY = "isad_classflow_live_identity_v1";
+  var TOKEN_KEY = "isad_classflow_teacher_token_v1";
   var CFG = {
     endpoint: "lan://classroom-server",
     publishableKey: "lan-classroom-only",
@@ -18,7 +19,7 @@
     mode: "lan"
   };
 
-  var state = {identity: null};
+  var state = {identity: null, token: null};
 
   function trim(v){ return String(v == null ? "" : v).trim(); }
   function loadIdentity(){
@@ -38,10 +39,15 @@
   }
   function roomOf(){ return (state.identity && state.identity.room) || CFG.defaultRoom; }
 
+  function withShare(path){
+    var suf = window.__CF_SUF || "";
+    if(!suf) return path;
+    return path + (path.indexOf("?") > -1 ? "&" : "?") + suf.replace(/^\?/, "");
+  }
   function api(path, method, body){
     var opt = {method: method || "GET", headers: {"Content-Type": "application/json"}};
     if(body !== undefined) opt.body = JSON.stringify(body);
-    return fetch(path, opt).then(function(r){
+    return fetch(withShare(path), opt).then(function(r){
       return r.json().catch(function(){ return {}; }).then(function(d){
         if(!r.ok) throw new Error(d.error || ("请求失败 " + r.status));
         return d;
@@ -54,18 +60,45 @@
     return api(path, "POST", payload);
   }
 
-  function setDemoCode(raw){
+  function loadToken(){
+    try { state.token = localStorage.getItem(TOKEN_KEY) || null; } catch(e){ state.token = null; }
+    return state.token;
+  }
+  function getTeacherToken(){ return state.token || loadToken(); }
+  function setDemoCode(raw, token){
     var code = trim(raw);
     if(!code) return Promise.resolve(false);
-    return api("/api/code", "POST", {code: code}).then(function(){ return true; }).catch(function(){ return false; });
+    var body = {code: code};
+    var t = token || getTeacherToken();
+    if(t) body.token = t;
+    return api("/api/code", "POST", body).then(function(){
+      state.token = null;
+      try { localStorage.removeItem(TOKEN_KEY); } catch(e){}
+      return true;
+    }).catch(function(){ return false; });
   }
   function hasDemoCode(){
     return api("/api/hello", "GET").then(function(d){ return !!(d && d.hasCode); }).catch(function(){ return false; });
   }
   function checkTeacherCode(code){
     return api("/api/code/check", "POST", {code: trim(code)})
-      .then(function(d){ return !!(d && d.ok); })
+      .then(function(d){
+        if(!(d && d.ok)) return false;
+        if(d.token){
+          state.token = d.token;
+          try { localStorage.setItem(TOKEN_KEY, d.token); } catch(e){}
+        }
+        return true;
+      })
       .catch(function(){ return false; });
+  }
+  function saveRoster(json){
+    var payload = {roster: String(json == null ? "" : json), token: getTeacherToken()};
+    return api("/api/roster", "POST", payload).then(function(d){ return !!d.ok; });
+  }
+  function loadRoster(){
+    return api("/api/roster", "GET").then(function(d){ return d && d.roster ? d.roster : null; })
+      .catch(function(){ return null; });
   }
 
   function sendDanmaku(text){
@@ -110,12 +143,17 @@
   }
   function clearAll(){
     return api("/api/reset", "POST", {}).then(function(){
-      try { localStorage.removeItem("isad_classflow_roster_v1"); } catch(e){}
+      state.token = null;
+      try {
+        localStorage.removeItem("isad_classflow_roster_v1");
+        localStorage.removeItem(TOKEN_KEY);
+      } catch(e){}
       clearIdentity();
     });
   }
 
   state.identity = loadIdentity();
+  loadToken();
   window.ClassFlowCloud = {
     config: CFG,
     ready: function(){ return api("/api/hello", "GET").then(function(){ return true; }); },
@@ -125,6 +163,9 @@
     setDemoCode: setDemoCode,
     hasDemoCode: hasDemoCode,
     checkTeacherCode: checkTeacherCode,
+    getTeacherToken: getTeacherToken,
+    saveRoster: saveRoster,
+    loadRoster: loadRoster,
     sendDanmaku: sendDanmaku,
     fetchDanmaku: fetchDanmaku,
     hideDanmaku: hideDanmaku,

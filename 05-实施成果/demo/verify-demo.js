@@ -105,7 +105,9 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("移除首页自动弹出名单导入", core.indexOf("SESSION_KEY") === -1);
 
   const serverSrc = fs.readFileSync(path.join(ROOT, "server/lan-server.js"), "utf8");
-  ok("课堂码设定仅限教师本机", serverSrc.indexOf("仅教师本机可设定课堂码") > -1);
+  ok("已设课堂码仅教师端可重设", serverSrc.indexOf("仅教师端可重设课堂码") > -1 && serverSrc.indexOf("db.sessions.indexOf(token)") > -1);
+  ok("服务端提供名单共享接口", serverSrc.indexOf('p === "/api/roster" && req.method === "GET"') > -1 && serverSrc.indexOf('p === "/api/roster" && req.method === "POST"') > -1);
+  ok("模拟云端与共享云端均支持名单共享", typeof C.saveRoster === "function" && typeof C.loadRoster === "function" && fs.readFileSync(path.join(ROOT, "05-实施成果/demo/lan-cloud.js"), "utf8").indexOf("function saveRoster(") > -1);
 
   // 运行时权限闭环：学生端不可导入名单，教师端核验课堂码后可导入
   const nodes = {}, listeners2 = {};
