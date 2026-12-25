@@ -14,6 +14,7 @@
   var DATA_KEY = "cf_mock_data_v1";
   var CODE_KEY = "cf_mock_code_hash_v1";
   var LAST_CODE_KEY = "cf_mock_last_code_hash_v1";
+  var LAST_REPORT_KEY = "cf_mock_last_report_v1";
 
   var CFG = {
     endpoint: "local-mock://classflow-demo",
@@ -70,10 +71,30 @@
         : {algo: "fnv1a", hash: fnv1a(code)};
       save(CODE_KEY, record);
       save(LAST_CODE_KEY, record);
+      clearLastReport();
       /* 非课堂期间设新码视为准备新课堂：清理上一节课结束后的固化报告 */
       if(!state.data.classActive && state.data.reports){ state.data.reports = {}; persist(); }
       return true;
     });
+  }
+  /* 上节课报告记录：结束课堂后写入（仅课堂号 + 归档 id + 结束时间），供教师回到首页后
+     仍能查看详细报告、导出 CSV 与生成只读分享；新课堂开始或重置时清空 */
+  function getLastReportInfo(){
+    var lr = load(LAST_REPORT_KEY, null);
+    return (lr && lr.room && lr.reportId) ? lr : null;
+  }
+  function setLastReport(info){
+    try { localStorage.setItem(LAST_REPORT_KEY, JSON.stringify(info)); } catch(e){}
+  }
+  function clearLastReport(){
+    try { localStorage.removeItem(LAST_REPORT_KEY); } catch(e){}
+  }
+  function fetchLastReport(){
+    var lr = getLastReportInfo();
+    if(!lr) return Promise.resolve({ok: false, error: "暂无上节课课堂报告"});
+    var hit = (state.data.reportHistory || []).filter(function(x){ return x.id === lr.reportId && x.room === lr.room; })[0];
+    if(!hit || !hit.report) return Promise.resolve({ok: false, error: "上节课报告不存在或已过期"});
+    return Promise.resolve({ok: true, id: hit.id, room: hit.room, endedAt: hit.ended_at || "", report: hit.report});
   }
   /* 课堂是否进行中：教师验证课堂码即开课，结束课堂即下课；非课堂期间学生端不能进入与互动 */
   function classOpen(room){
@@ -100,6 +121,7 @@
       /* 教师验证课堂码即开课：学生端允许进入；上一节课固化报告随新课堂开始清理 */
       state.data.classActive = true;
       if(state.data.reports) state.data.reports = {};
+      clearLastReport();
       persist();
       return true;
     });
@@ -546,7 +568,9 @@
   function fetchReport(room, name){
     var r = trim(room) || roomOf();
     var saved = state.data.reports && state.data.reports[r];
-    var isTeacherReq = !!(state.identity && state.identity.role === "teacher");
+    var lr = getLastReportInfo();
+    var isTeacherReq = !!(state.identity && state.identity.role === "teacher") ||
+      (!trim(name) && !!(saved && lr && lr.room === r));
     if(isTeacherReq){
       if(saved) return Promise.resolve({ok: true, ended: true, endedAt: saved.ended_at, report: saved.report});
       return Promise.resolve({ok: true, ended: false, endedAt: "", report: buildMockReport(r)});
@@ -566,6 +590,7 @@
     var histId = "R" + Date.now().toString(36) + "-" + (state.data.reportHistory.length + 1);
     state.data.reportHistory.push({id: histId, room: r, ended_at: report.endedAt, ended_by: "", report: JSON.parse(JSON.stringify(report))});
     if(state.data.reportHistory.length > 30) state.data.reportHistory = state.data.reportHistory.slice(-30);
+    setLastReport({room: r, reportId: histId, endedAt: report.endedAt});
     /* 结束课堂：清空本节课互动数据，报告保留供课后查看 */
     state.data.danmaku = [];
     state.data.questions = [];
@@ -581,7 +606,8 @@
     var lastCode = load(LAST_CODE_KEY, null);
     if(lastCode) save(CODE_KEY, lastCode);
     persist();
-    return Promise.resolve({ok: true, ended: true, endedAt: report.endedAt, report: report, codeReused: true, classActive: false});
+    return Promise.resolve({ok: true, ended: true, endedAt: report.endedAt, report: report, codeReused: true, classActive: false,
+      reportId: histId, reportToken: "mock-" + histId});
   }
   function reopenClass(room){
     if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师端可重新开放课堂"));
@@ -623,8 +649,10 @@
   /* 只读报告分享（单机模式同口径）：教师生成冻结快照 + 有效期，持链接者只能只读查看；
      快照存本浏览器 localStorage（同一浏览器多标签可打开），过期即失效 */
   function createReportShare(room, reportId){
-    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师端可生成只读分享链接"));
     var r = trim(room) || roomOf();
+    var lr = getLastReportInfo();
+    var isTeacher = !!(state.identity && state.identity.role === "teacher");
+    if(!isTeacher && !(reportId && lr && lr.reportId === reportId && lr.room === r)) return Promise.reject(new Error("仅教师端可生成只读分享链接"));
     var snap = null, endedAt = "";
     if(reportId){
       var hit = (state.data.reportHistory || []).filter(function(x){ return x.id === reportId && x.room === r && x.report; })[0];
@@ -673,6 +701,7 @@
       localStorage.removeItem(DATA_KEY);
       localStorage.removeItem(CODE_KEY);
       localStorage.removeItem(LAST_CODE_KEY);
+      localStorage.removeItem(LAST_REPORT_KEY);
       localStorage.removeItem(ID_KEY);
       localStorage.removeItem("isad_classflow_roster_v1");
     } catch(e){}
@@ -709,6 +738,9 @@
     saveAttendanceWindow: saveAttendanceWindow,
     fetchMyAnswers: fetchMyAnswers,
     fetchReport: fetchReport,
+    getLastReportInfo: getLastReportInfo,
+    fetchLastReport: fetchLastReport,
+    getReportToken: function(){ var lr = getLastReportInfo(); return lr ? ("mock-" + lr.reportId) : null; },
     listPastReports: listPastReports,
     fetchPastReport: fetchPastReport,
     createReportShare: createReportShare,

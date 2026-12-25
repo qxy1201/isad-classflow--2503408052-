@@ -223,6 +223,10 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("三类创新样式齐备", css.indexOf(".cf-trend-svg") > -1 && css.indexOf(".cf-trend-line.mine") > -1 && css.indexOf(".cf-share-box") > -1 && css.indexOf(".cf-share-banner") > -1 && css.indexOf(".cf-lv.active") > -1 && css.indexOf(".cf-silent-box") > -1);
   ok("服务端提供参与画像、只读分享与按姓名趋势接口", serverSrc.indexOf("function buildParticipation(") > -1 && serverSrc.indexOf('p === "/api/report/share" && req.method === "POST"') > -1 && serverSrc.indexOf('p === "/api/report/shared" && req.method === "GET"') > -1 && serverSrc.indexOf("brief.mine =") > -1 && mockSrc.indexOf("function buildMockParticipation(") > -1);
   ok("CSV 导出具备公式注入与 UTF-8 BOM 处理", core.indexOf("if(/^[=+@]/.test(s)) s = \"'\" + s") > -1 && core.indexOf("return \"\\ufeff\" + lines.join") > -1 && core.indexOf("replace(/\"/g, '\"\"')") > -1);
+  ok("结束课堂先展示报告并可回首页重看（报告令牌 / 上节课记录入口）", html.indexOf("lastReportBtn") > -1 && html.indexOf("openLastReport") > -1 &&
+    core.indexOf("function openLastReport(") > -1 && core.indexOf("state.reloadAfterReport = true") > -1 &&
+    mockSrc.indexOf("LAST_REPORT_KEY") > -1 && mockSrc.indexOf("function fetchLastReport(") > -1 &&
+    serverSrc.indexOf("function validReportToken(") > -1 && serverSrc.indexOf("function issueReportToken(") > -1);
 
   await C2.setIdentity("student", "ISAD-2026", "签到同学");
   const dev = C2.getDeviceId();
@@ -265,6 +269,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   const ended = await C.endClass("ISAD-2026");
   ok("单机模式结束课堂生成报告", ended.ok === true && ended.ended === true && ended.report.summary.totalQuestions === 1 && ended.codeReused === true && ended.classActive === false);
   ok("单机模式结束课堂后课堂码沿用（原码仍有效）", C.hasDemoCode() === true);
+  ok("单机模式结束课堂返回报告令牌与归档 id", typeof ended.reportToken === "string" && ended.reportToken.length > 4 && typeof ended.reportId === "string" && ended.reportId.indexOf("R") === 0 && !!C.getLastReportInfo() && C.getLastReportInfo().reportId === ended.reportId && C.getLastReportInfo().room === "ISAD-2026" && !!C.getReportToken());
   {
     const closed = await C.enterRoom("student", "ISAD-2026", "下课后再进");
     ok("单机模式结束课堂后学生无法进入（非课堂期间）", closed.ok === false && /已结束/.test(closed.error) && /不在课堂时间/.test(closed.error));
@@ -325,6 +330,14 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
     /* 只读分享后学生仍不能进入课堂页面 */
     const afterShare = await C.enterRoom("student", "ISAD-2026", "看完分享再进");
     ok("单机模式生成只读分享后非课堂期间学生仍无法进入", afterShare.ok === false && /不在课堂时间/.test(afterShare.error));
+    /* 模拟关闭报告回首页（身份已清）：仍可凭上节课记录重看详细报告并生成只读分享 */
+    C.clearIdentity();
+    const lrInfo = C.getLastReportInfo();
+    const lrRep = await C.fetchLastReport();
+    ok("单机模式清身份回到首页仍可读取上节课详细报告", !!lrInfo && lrRep.ok === true && lrRep.report && Array.isArray(lrRep.report.students) && lrRep.report.students.length === 2 && !!lrRep.report.participation);
+    const lrShare = await C.createReportShare("ISAD-2026", lrInfo.reportId);
+    ok("单机模式无教师身份时也可为上节课报告生成只读分享", lrShare.ok === true && lrShare.readOnly === true && typeof lrShare.token === "string");
+    C.setIdentity("teacher", "ISAD-2026", "演示教师");
   }
   {
     const stillClosed = await C.enterRoom("student", "ISAD-2026", "看完报告再进");
@@ -333,6 +346,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   /* 沿用原课堂码重新开课：无需重新设码；新课堂开始清理上节报告，学生可重新进入 */
   const reuseOk = await C.checkTeacherCode(DEMO_CODE);
   ok("单机模式结束课堂后可沿用原课堂码重新开课", reuseOk === true);
+  ok("单机模式沿用原码开新课后上节课报告记录清空", C.getLastReportInfo() === null && C.getReportToken() === null);
   {
     const reopened = await C.enterRoom("student", "ISAD-2026", "下课后再进");
     ok("单机模式沿用原码开课后学生可重新进入", reopened.ok === true);
@@ -363,6 +377,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   await C.saveAttendanceWindow({clear: true});
   await C.clearAll();
   ok("单机模式重置后往期报告清空", (await C.listPastReports("ISAD-2026")).length === 0);
+  ok("单机模式重置后上节课报告记录清空", C.getLastReportInfo() === null);
   ok("单机模式重置后只读分享链接失效", demoShare && (await C.fetchSharedReport(demoShare.token)).ok === false);
 
   console.log("\n演示页自检结果：" + pass + " 通过 / " + fail + " 失败");

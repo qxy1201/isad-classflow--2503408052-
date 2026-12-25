@@ -797,11 +797,19 @@
         var idE = liveIdentity();
         if(!idE || idE.role !== "teacher"){ toast("仅教师端可结束课堂", "warn"); return; }
         if(typeof confirm === "function" && !confirm("结束课堂后将生成课堂报告、清空本节课互动数据并停止学生端进入与互动；课堂码保留可继续沿用，确定吗？")) return;
-        cloud().endClass(idE.room).then(function(){
+        cloud().endClass(idE.room).then(function(d){
           toast("课堂已结束，学生端已停止互动；下次上课可继续沿用当前课堂码");
           stopLiveSync();
-          closeModal();
           closeLivePage();
+          var rep = d && d.report;
+          if(rep){
+            if(d.endedAt) rep.endedAt = d.endedAt;
+            state.reportView = {report: rep, kind: "teacher", reportId: (d && d.reportId) || ""};
+            state.reloadAfterReport = true;
+            showTeacherReportView(rep, "课堂已结束并生成课堂报告：可导出 CSV，或生成只读分享链接（持链接者只读查看，不能进入课堂）；关闭本报告后回到首页，课堂码可继续沿用或另设新码。", "");
+            return;
+          }
+          closeModal();
           if(typeof cloud().clearIdentity === "function"){ try{ cloud().clearIdentity(); }catch(e){} }
           setTimeout(function(){
             try { if(typeof location !== "undefined" && location.reload) location.reload(); } catch(e){}
@@ -968,6 +976,14 @@
     if(state.lastFocus && typeof state.lastFocus.focus === "function") state.lastFocus.focus();
     state.lastFocus = null;
     syncFloatChip();
+    /* 结束课堂后先看报告（导出/只读分享），关掉报告再回首页重设/沿用课堂码 */
+    if(state.reloadAfterReport){
+      state.reloadAfterReport = false;
+      try { if(typeof cloud === "function" && cloud() && typeof cloud().clearIdentity === "function") cloud().clearIdentity(); } catch(e){}
+      setTimeout(function(){
+        try { if(typeof location !== "undefined" && location.reload) location.reload(); } catch(e){}
+      }, 260);
+    }
   }
 
   /* ---------------- 导入名单（仅教师端） ---------------- */
@@ -2213,6 +2229,21 @@
       showTeacherReportView(tr);
     }).catch(function(err){ toast((err && err.message) || "读取报告失败", "warn"); });
   }
+  /* 首页「查看上节课报告」：结束课堂后回到首页，教师仍可打开刚结束那节课的详细报告并导出/只读分享 */
+  function openLastReport(){
+    var C = cloud();
+    if(!C || typeof C.fetchLastReport !== "function"){ toast("当前模式暂不支持查看上节课报告", "warn"); return; }
+    var info = null;
+    try { info = (typeof C.getLastReportInfo === "function") ? C.getLastReportInfo() : null; } catch(e){ info = null; }
+    if(!info){ toast("暂无上节课课堂报告：结束课堂后会自动生成", "warn"); return; }
+    C.fetchLastReport().then(function(d){
+      if(!d || d.ok === false || !d.report){ toast((d && d.error) || "暂无上节课报告", "warn"); return; }
+      var tr = d.report;
+      if(d.endedAt) tr.endedAt = d.endedAt;
+      state.reportView = {report: tr, kind: "teacher", reportId: (d.id || info.reportId || "")};
+      showTeacherReportView(tr, "上节课的课堂报告（已结束）；可导出 CSV 或生成只读分享链接，持链接者只读查看、不能进入课堂。", "");
+    }).catch(function(err){ toast((err && err.message) || "读取上节课报告失败", "warn"); });
+  }
   /* ---------------- 往期课堂报告（非开课时间学生可回看，但不能进入上课页面） ---------------- */
   function pastDefaultRoom(){
     var el = byId("sRoom");
@@ -2731,6 +2762,7 @@
     openRoster: openRoster,
     enterAs: enterAs,
     openReportModal: openReportModal,
+    openLastReport: openLastReport,
     openPastReports: openPastReports,
     reportCsv: reportCsv,
     renderTeacherReport: renderTeacherReport,

@@ -319,6 +319,8 @@ function spawnSecond(port, dbFile, extraEnv){
     ok("非教师不能结束课堂生成报告", r.status === 403);
     r = await req("POST", "/api/report/end", {room: "ISAD-2026", token: resumedToken, by: "测试教师"});
     ok("教师结束课堂并固化课堂报告", r.status === 200 && r.json.ok === true && r.json.ended === true && !!r.json.endedAt && r.json.report.summary.totalQuestions === 3 && r.json.codeReused === true && r.json.classActive === false);
+    const endReportToken = r.json.reportToken, endReportId = r.json.reportId;
+    ok("结束课堂返回本次报告令牌与归档 id（教师会话已作废仍可看/分享本节报告）", typeof endReportToken === "string" && endReportToken.length >= 16 && typeof endReportId === "string" && endReportId.indexOf("R") === 0);
     {
       const tp = r.json.report && r.json.report.participation;
       ok("教师详细报告含课堂参与画像（四维评分/分档/沉默学生）", !!tp && tp.total === r.json.report.students.length && tp.students.length === r.json.report.students.length &&
@@ -328,6 +330,23 @@ function spawnSecond(port, dbFile, extraEnv){
       ok("参与画像覆盖全班学生且按参与度降序", tp.students.map(function(x){ return x.name; }).sort().join("|") === r.json.report.students.map(function(x){ return x.name; }).sort().join("|") &&
         tp.students.every(function(x, i){ return i === 0 || tp.students[i - 1].score >= x.score; }));
     }
+
+    /* 结束课堂后的报告令牌：仅可查看/分享本次报告，不能设码/恢复会话/重新开课 */
+    r = await req("GET", "/api/report?room=ISAD-2026&reportToken=" + encodeURIComponent(endReportToken));
+    ok("持报告令牌可查看刚结束的教师详细报告（含参与画像）", r.status === 200 && r.json.ended === true && r.json.report &&
+      Array.isArray(r.json.report.students) && r.json.report.students.length >= 2 && !!r.json.report.participation &&
+      r.json.report.participation.total === r.json.report.students.length);
+    r = await req("GET", "/api/report?room=ISAD-2026");
+    ok("无令牌读报告只得班级汇总投影（不含学生姓名与画像）", r.status === 200 && r.json.ended === true && r.json.report && r.json.report.participation === undefined && r.text.indexOf("瞿欣媛") === -1);
+    r = await req("POST", "/api/report/share", {room: "ISAD-2026", reportToken: endReportToken, by: "测试教师"});
+    const endShareTok = r.json && r.json.token;
+    ok("持报告令牌可为刚结束的报告生成只读分享", r.status === 200 && r.json.ok === true && r.json.readOnly === true && typeof endShareTok === "string" && !!r.json.expiresAt);
+    r = await req("POST", "/api/report/reopen", {room: "ISAD-2026", reportToken: endReportToken});
+    ok("报告令牌不能重新开放课堂", r.status === 403);
+    r = await req("GET", "/api/hello?token=" + encodeURIComponent(endReportToken));
+    ok("报告令牌不被认作教师在线会话", r.status === 200 && r.json.hasTeacherSession === false && r.json.teacherSessionValid === false);
+    r = await req("POST", "/api/report/share", {room: "ISAD-2026", reportToken: "no-such-report-token"});
+    ok("无效报告令牌不能生成分享", r.status === 403);
 
     /* 往期课堂报告：非开课时间学生可回看（列表摘要 + 本人投影），但仍不能进入课堂页面 */
     r = await req("GET", "/api/reports?room=ISAD-2026");
@@ -394,6 +413,10 @@ function spawnSecond(port, dbFile, extraEnv){
     ok("沿用开课后学生端同步恢复课堂进行中", r.status === 200 && r.json.classActive === true && r.json.ended === false);
     r = await req("GET", "/api/report?room=ISAD-2026&name=" + encodeURIComponent(student.nickname));
     ok("沿用开课后上节课固化报告已清理", r.json.ended === false && !r.json.report);
+    r = await req("GET", "/api/report?room=ISAD-2026&reportToken=" + encodeURIComponent(endReportToken));
+    ok("新课堂开始后上节报告令牌失效（不能读新课堂详细报告）", r.status === 200 && r.json.ended === false && !r.json.report);
+    r = await req("GET", "/api/reports?room=ISAD-2026&id=" + encodeURIComponent(pastId) + "&reportToken=" + encodeURIComponent(endReportToken));
+    ok("新课堂开始后旧报告令牌也不再解锁归档详细报告", r.status === 200 && r.json.report && r.json.report.students === undefined && r.json.report.participation === undefined);
     r = await req("GET", "/api/reports?room=ISAD-2026");
     ok("沿用原码开新课后往期报告仍保留可回看", r.status === 200 && r.json.ok === true && r.json.reports.length === 1 && r.json.reports[0].id === pastId);
     r = await req("GET", "/api/reports?room=ISAD-2026&id=" + encodeURIComponent(pastId) + "&name=" + encodeURIComponent(student.nickname));
@@ -508,7 +531,7 @@ function spawnSecond(port, dbFile, extraEnv){
       "withdrawQuestion","submitAnswer","fetchAnswers","poll","clearAll",
       "enterRoom","leaveRoom","fetchAttendanceWindow","saveAttendanceWindow","fetchMyAnswers",
       "canResumeTeacher","resumeTeacher","sync","hasTeacherSession",
-      "fetchReport","listPastReports","fetchPastReport","createReportShare","fetchSharedReport","endClass","reopenClass"
+      "fetchReport","getLastReportInfo","fetchLastReport","listPastReports","fetchPastReport","createReportShare","fetchSharedReport","endClass","reopenClass"
     ].forEach(function(m){ ok("接口齐备: " + m, typeof L[m] === "function"); });
 
     console.log("\n局域网端到端测试结果：" + pass + " 通过 / " + fail + " 失败");

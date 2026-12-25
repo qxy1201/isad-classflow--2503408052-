@@ -12,6 +12,7 @@
   var ID_KEY = "isad_classflow_live_identity_v1";
   var TOKEN_KEY = "isad_classflow_teacher_token_v1";
   var DEVICE_KEY = "isad_classflow_device_id_v1";
+  var REPORT_KEY = "isad_classflow_last_report_v1";
   var CFG = {
     endpoint: "lan://classroom-server",
     publishableKey: "lan-classroom-only",
@@ -60,6 +61,29 @@
       .then(function(){ return true; }).catch(function(){ return false; });
   }
   function roomOf(){ return (state.identity && state.identity.room) || CFG.defaultRoom; }
+
+  /* 上节课报告记录：结束课堂时服务端返回一次性「报告令牌 + 归档 id」，存本机；
+     仅用于查看该节详细报告与生成只读分享（服务端报告令牌不授予任何设码/恢复会话权限），
+     新课堂开始、重设课堂码或重置数据时清空 */
+  function getLastReportInfo(){
+    try {
+      var o = JSON.parse(localStorage.getItem(REPORT_KEY) || "null");
+      return (o && o.token && o.room && o.reportId) ? o : null;
+    } catch(e){ return null; }
+  }
+  function saveLastReport(info){
+    try { localStorage.setItem(REPORT_KEY, JSON.stringify(info)); } catch(e){}
+  }
+  function clearLastReport(){
+    try { localStorage.removeItem(REPORT_KEY); } catch(e){}
+  }
+  function fetchLastReport(){
+    var lr = getLastReportInfo();
+    if(!lr) return Promise.reject(new Error("暂无上节课课堂报告"));
+    return api("/api/reports?room=" + encodeURIComponent(lr.room) +
+      "&id=" + encodeURIComponent(lr.reportId) +
+      "&reportToken=" + encodeURIComponent(lr.token), "GET");
+  }
 
   /* 设备唯一标识：同一浏览器持久保存，用于防止同一设备以多个姓名签到 */
   function getDeviceId(){
@@ -142,6 +166,7 @@
     return api("/api/code", "POST", body).then(function(){
       state.token = null;
       try { localStorage.removeItem(TOKEN_KEY); } catch(e){}
+      clearLastReport();
       syncHeartbeat();
       return true;
     }).catch(function(){ return false; });
@@ -167,6 +192,7 @@
         if(!(d && d.ok && d.token)) throw new Error("恢复教师端失败");
         state.token = d.token;
         try { localStorage.setItem(TOKEN_KEY, d.token); } catch(e){}
+        clearLastReport();
         syncHeartbeat();
         return true;
       });
@@ -179,6 +205,7 @@
           state.token = d.token;
           try { localStorage.setItem(TOKEN_KEY, d.token); } catch(e){}
         }
+        clearLastReport();
         syncHeartbeat();
         return true;
       })
@@ -259,6 +286,8 @@
     } else {
       var tok = getTeacherToken();
       if(tok) p += "&token=" + encodeURIComponent(tok);
+      var lr = getLastReportInfo();
+      if(lr && lr.token) p += "&reportToken=" + encodeURIComponent(lr.token);
     }
     return api(p, "GET");
   }
@@ -275,16 +304,27 @@
   }
   /* 只读报告分享：教师生成只读快照链接（需教师令牌），任何持链接者只读查看；写接口仍照常校验 */
   function createReportShare(room, reportId){
-    return api("/api/report/share", "POST", {
+    var lr = getLastReportInfo();
+    var body = {
       room: room || roomOf(), reportId: reportId || "", token: getTeacherToken(),
       by: (state.identity && state.identity.nickname) || ""
-    });
+    };
+    if(lr && lr.token) body.reportToken = lr.token;
+    if(!body.reportId && lr && lr.reportId && (!room || room === lr.room)) body.reportId = lr.reportId;
+    return api("/api/report/share", "POST", body);
   }
   function fetchSharedReport(token){
     return api("/api/report/shared?token=" + encodeURIComponent(token || ""), "GET");
   }
   function endClass(room){
-    return post("/api/report/end", {room: room || roomOf(), token: getTeacherToken(), by: (state.identity && state.identity.nickname) || ""});
+    var r = room || roomOf();
+    return post("/api/report/end", {room: r, token: getTeacherToken(), by: (state.identity && state.identity.nickname) || ""})
+      .then(function(d){
+        if(d && d.ok && d.reportToken){
+          saveLastReport({token: d.reportToken, room: r, reportId: d.reportId || "", endedAt: d.endedAt || ""});
+        }
+        return d;
+      });
   }
   function reopenClass(room){
     return post("/api/report/reopen", {room: room || roomOf(), token: getTeacherToken()});
@@ -316,6 +356,7 @@
       try {
         localStorage.removeItem("isad_classflow_roster_v1");
         localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(REPORT_KEY);
       } catch(e){}
       clearIdentity();
       syncHeartbeat();
@@ -351,6 +392,9 @@
     saveAttendanceWindow: saveAttendanceWindow,
     fetchMyAnswers: fetchMyAnswers,
     fetchReport: fetchReport,
+    getLastReportInfo: getLastReportInfo,
+    fetchLastReport: fetchLastReport,
+    getReportToken: function(){ var lr = getLastReportInfo(); return lr ? lr.token : null; },
     listPastReports: listPastReports,
     fetchPastReport: fetchPastReport,
     createReportShare: createReportShare,

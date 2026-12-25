@@ -5,6 +5,28 @@
 
 ---
 
+## [1.13.1-w16] - 2026-12-25 — 修复：结束课堂后教师无法查看详细报告 / 生成只读分享（报告令牌）
+
+线上实测发现：`/api/report/end` 按设计作废全部教师会话后，教师仍停留在“结束课堂”成功的页面却已失去令牌，导致紧接着的「查看详细报告（含参与画像）/ 导出 CSV / 生成只读分享」在局域网与在线模式返回 403 或退化为学生投影；回首页后也只能看到学生式往期投影。
+
+### 改动文件
+
+| 文件 | 改动类型 | 改动原因 |
+| --- | --- | --- |
+| `server/lan-server.js` | 修改 | `emptyDb()` 增 `reportTokens`；新增 `issueReportToken/pruneReportTokens/validReportToken`（24 小时、最多 30 枚，按课堂号绑定）；`/api/report/end` 归档后签发 `reportToken` 并在响应返回 `reportId` + `reportToken`；`/api/report` 详细读取与 `/api/reports?id=` 详细读取、`/api/report/share` 接受报告令牌；新课堂开始（设码 / 验码 / 恢复会话）清空 `reportTokens`，报告令牌不参与教师在线、恢复、设码、重开课堂等任何教师会话判定。 |
+| `05-实施成果/demo/lan-cloud.js` | 修改 | 新增 `REPORT_KEY` 上节课报告记录（`getLastReportInfo/saveLastReport/clearLastReport/fetchLastReport/getReportToken`）；`endClass` 成功保存 `reportToken + reportId`；`fetchReport`（教师端）与 `createReportShare` 附带 `reportToken`；设码 / 验码 / 恢复教师成功与 `clearAll` 清空记录。 |
+| `05-实施成果/demo/mock-cloud.js` | 修改 | 单机同口径：`LAST_REPORT_KEY`、`getLastReportInfo/fetchLastReport`、`endClass` 返回 `reportId/reportToken` 并写入记录、`fetchReport` 与 `createReportShare` 在回首页（身份已清）时仍可读/分享上节课归档报告、新课堂开始与 `clearAll` 清空。 |
+| `05-实施成果/classflow.js` | 修改 | 结束课堂成功后不再立即清身份刷新，而是先弹出本次详细报告（含参与画像、导出 CSV、生成只读分享），关闭报告后（`state.reloadAfterReport`）才清身份回首页；新增 `openLastReport()` 供首页重看；导出 `openLastReport`。 |
+| `index.html` | 修改 | 教师卡片新增「查看上节课报告（导出 CSV / 只读分享）」入口（本机保留报告记录时显示），首页三步 ③ 说明同步。 |
+| `05-实施成果/demo/verify-demo.js` / `verify-lan.js` | 修改 | 断言 140→146、192→203：结束响应携带报告令牌与归档 id、清身份回首页仍可读上节课详细报告并生成只读分享、新课堂开始 / 重置清空记录；局域网端补充报告令牌可读详细报告、可生成只读分享、不能重开课堂、不被认作教师会话、新课堂开始后失效、无效令牌 403。 |
+| `04-详细设计.md` / `06-测试报告.md` / `07-部署交付.md` / `08-AI交互过程证明.md` / `server/README.md` | 修改 | 同步报告令牌口径、断言数字（146/146、203/203）、交付版本 [1.13.1-w16]、D8 I-35 与 §5.23、接口说明。 |
+
+### 验证
+
+- `npm test` → 7/7 组通过（`verify-demo.js` 146/146、`verify-lan.js` 203/203、12/12、15/15、12 个 JS 语法、数据入仓校验、9 个交付文件红线检查），证据见 `05-实施成果/tests/evidence/all-tests-output.txt`。
+
+---
+
 ## [1.13.0-w16] - 2026-12-25 — 创新点：往期报告趋势对比 + 报告导出/只读分享 + 课堂参与画像
 
 用户要求：「往期报告趋势对比、报告一键导出 / 只读分享、课堂参与画像做一下。」

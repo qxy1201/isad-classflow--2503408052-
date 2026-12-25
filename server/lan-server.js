@@ -33,7 +33,7 @@ function emptyDb(){
     code: null, lastCode: null, classActive: false, classSeenAt: 0,
     usedCodes: [], sessions: [], sessionSeen: {}, teacherDevices: [], roster: null,
     attendance: {}, deviceNames: {}, attendanceLog: [],
-    attWindow: null, reports: {}, reportHistory: [], reportShares: []
+    attWindow: null, reports: {}, reportHistory: [], reportShares: [], reportTokens: []
   };
 }
 
@@ -427,6 +427,28 @@ function reportBrief(entry, name){
 /* 只读报告分享：教师把已固化报告冻结为只读快照，生成带有效期的只读链接；
    持有链接者只能查看与导出，不能进入课堂、不能修改数据；过期或重置即失效 */
 var SHARE_TTL_MS = 7 * 24 * 3600 * 1000;
+/* 结束课堂后的「报告令牌」：仅限刚结束本节课的教师查看详细报告与生成只读分享，
+   不能用于设码/重设/同步等任何教师会话操作；新课堂开始或数据重置即清空，24 小时过期 */
+var REPORT_TOKEN_TTL_MS = 24 * 3600 * 1000;
+function pruneReportTokens(){
+  if(!Array.isArray(db.reportTokens)) db.reportTokens = [];
+  var now = Date.now();
+  db.reportTokens = db.reportTokens.filter(function(t){ return t.expires_at > now; }).slice(-30);
+  return db.reportTokens;
+}
+function issueReportToken(room){
+  pruneReportTokens();
+  var tk = crypto.randomBytes(12).toString("hex");
+  db.reportTokens.push({token: tk, room: room, expires_at: Date.now() + REPORT_TOKEN_TTL_MS});
+  pruneReportTokens();
+  return tk;
+}
+function validReportToken(tk, room){
+  tk = trim(tk);
+  if(!tk) return false;
+  pruneReportTokens();
+  return db.reportTokens.some(function(t){ return t.token === tk && (!room || t.room === trim(room)); });
+}
 function pruneReportShares(){
   if(!Array.isArray(db.reportShares)) db.reportShares = [];
   var now = Date.now();
@@ -614,6 +636,7 @@ function handleApi(req, res, url){
       db.classActive = true;
       db.classSeenAt = Date.now();
       if(db.reports) db.reports = {};
+      db.reportTokens = [];
       persist();
       send(res, 200, {ok: true, token: fresh});
     }).catch(function(e){ send(res, 400, {error: e.message}); });
@@ -643,6 +666,8 @@ function handleApi(req, res, url){
       db.sessionSeen = {};
       db.teacherDevices = [];
       rememberTeacherDevice(b.deviceId);
+      /* 新课堂开始：上节课的报告令牌随之失效（归档快照仍可分享/回看，但仅限已归档内容） */
+      db.reportTokens = [];
       /* 非课堂期间设新码视为准备新课堂：清理上节课固化报告（结束课堂后、新码设定前仍可查看） */
       if(!db.classActive && db.reports) db.reports = {};
       persist();
@@ -673,6 +698,7 @@ function handleApi(req, res, url){
       db.classActive = true;
       db.classSeenAt = Date.now();
       if(db.reports) db.reports = {};
+      db.reportTokens = [];
       persist();
       send(res, 200, {ok: true, token: token});
     }).catch(function(e){ send(res, 400, {error: e.message}); });
@@ -982,7 +1008,7 @@ function handleApi(req, res, url){
     if(histId){
       var hit = hist.filter(function(x){ return x.id === histId && x.room === histRoom && x.report; })[0];
       if(!hit){ send(res, 404, {ok: false, error: "往期报告不存在或已过期"}); return; }
-      if(validTeacherToken(q.get("token") || "")){
+      if(validTeacherToken(q.get("token") || "") || validReportToken(q.get("reportToken"), histRoom)){
         send(res, 200, {ok: true, id: hit.id, room: hit.room, endedAt: hit.ended_at, report: hit.report});
         return;
       }
@@ -1001,10 +1027,10 @@ function handleApi(req, res, url){
      只读视图不含进入课堂/改数据的入口，所有写接口仍照常校验身份与课堂状态 */
   if(p === "/api/report/share" && req.method === "POST"){
     readBody(req).then(function(b){
-      if(!validTeacherToken(b.token || b.teacherToken)){
+      var shRoom = trim(b.room) || "ISAD-2026";
+      if(!validTeacherToken(b.token || b.teacherToken) && !validReportToken(b.reportToken, shRoom)){
         send(res, 403, {ok: false, error: "仅教师端可生成只读分享链接"}); return;
       }
-      var shRoom = trim(b.room) || "ISAD-2026";
       var shReportId = trim(b.reportId || "");
       var snap = null, endedAt = "";
       if(shReportId){
@@ -1042,7 +1068,7 @@ function handleApi(req, res, url){
     var rpRoom = q.get("room") || "ISAD-2026";
     var rpToken = trim(q.get("token") || "");
     var savedRecord = db.reports ? db.reports[rpRoom] : null;
-    if(validTeacherToken(rpToken)){
+    if(validTeacherToken(rpToken) || (savedRecord && validReportToken(q.get("reportToken"), rpRoom))){
       send(res, 200, {ok: true, ended: !!savedRecord, endedAt: savedRecord ? savedRecord.ended_at : "",
         report: savedRecord ? savedRecord.report : buildReport(rpRoom)});
       return;
@@ -1065,7 +1091,9 @@ function handleApi(req, res, url){
       report.endedBy = trim(b.by || "");
       if(!db.reports) db.reports = {};
       db.reports[erRoom] = {ended_at: report.endedAt, ended_by: report.endedBy, report: report};
-      archiveReport(erRoom, db.reports[erRoom]);
+      var erHistId = archiveReport(erRoom, db.reports[erRoom]);
+      /* 结束课堂后教师会话立即作废；另发一枚仅限查看/分享本次报告的短期报告令牌返回给教师端 */
+      var erReportToken = issueReportToken(erRoom);
       /* 结束课堂：清空本节课互动数据（题目/答卷/弹幕/考勤/时段），报告保留供课后查看 */
       db.questions = db.questions.filter(function(q){ return q.room !== erRoom; });
       db.answers = db.answers.filter(function(a){ return a.room !== erRoom; });
@@ -1086,7 +1114,8 @@ function handleApi(req, res, url){
       db.classActive = false;
       presence = {};
       persist();
-      send(res, 200, {ok: true, ended: true, endedAt: report.endedAt, report: report, codeReused: true, classActive: false, sessionCleared: true});
+      send(res, 200, {ok: true, ended: true, endedAt: report.endedAt, report: report, codeReused: true, classActive: false, sessionCleared: true,
+        reportId: erHistId, reportToken: erReportToken});
     }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
     return;
   }
