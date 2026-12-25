@@ -25,7 +25,7 @@
   var state = {
     identity: null,
     usedTeacherCodes: [],
-    data: {danmaku: [], questions: [], answers: [], seq: {danmaku: 0, questions: 0, answers: 0}}
+    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
   };
 
   function trim(v){ return String(v == null ? "" : v).trim(); }
@@ -147,12 +147,20 @@
     if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可发布题目"));
     var stem = trim(q.stem).slice(0, 500);
     if(!stem) return Promise.reject(new Error("题干不能为空"));
+    var qtype = ["choice", "judge", "subjective"].indexOf(q.type) > -1 ? q.type : "choice";
+    var opts = qtype === "judge" ? ["正确", "错误"]
+      : qtype === "subjective" ? []
+      : (q.options || []).map(function(o){ return trim(o).slice(0, 120); }).filter(Boolean).slice(0, 5);
+    if(qtype === "choice" && opts.length < 2) return Promise.reject(new Error("选择题至少填写两个选项"));
+    var ansIdx = parseInt(q.answer_index, 10);
+    if(ansIdx < 0 || ansIdx >= opts.length) ansIdx = 0;
     var row = {
       id: ++state.data.seq.questions,
       room: roomOf(),
+      type: qtype,
       stem: stem,
-      options: JSON.stringify((q.options || []).map(function(o){ return trim(o).slice(0, 120); }).filter(Boolean)),
-      answer_index: parseInt(q.answer_index, 10) >= 0 ? parseInt(q.answer_index, 10) : 0,
+      options: JSON.stringify(opts),
+      answer_index: ansIdx,
       explanation: trim(q.explanation || "").slice(0, 500),
       published: true,
       updated_at: new Date().toISOString(),
@@ -169,7 +177,7 @@
       .filter(function(r){ return r.room === roomOf() && r.published && r.id > n; })
       .sort(function(a, b){ return a.id - b.id; })
       .slice(0, 100)
-      .map(function(r){ return {id: r.id, room: r.room, stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; });
+      .map(function(r){ return {id: r.id, room: r.room, type: r.type || "choice", stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; });
     return Promise.resolve(rows);
   }
   function withdrawQuestion(id){
@@ -179,11 +187,13 @@
     return Promise.resolve([]);
   }
 
-  function submitAnswer(questionId, choice){
+  function submitAnswer(questionId, choice, text){
     if(!state.identity) return Promise.reject(new Error("请先进入课堂"));
     var qid = parseInt(questionId, 10), idx = parseInt(choice, 10);
-    if(!qid || idx < 0) return Promise.reject(new Error("作答无效"));
-    var row = {id: ++state.data.seq.answers, question_id: qid, room: roomOf(), display_name: state.identity.nickname, choice: idx, created_at: new Date().toISOString()};
+    var answerText = trim(text).slice(0, 1000);
+    if(isNaN(idx)) idx = -1;
+    if(!qid || (idx < 0 && !answerText)) return Promise.reject(new Error("作答无效"));
+    var row = {id: ++state.data.seq.answers, question_id: qid, room: roomOf(), display_name: state.identity.nickname, choice: idx, text: answerText, created_at: new Date().toISOString()};
     state.data.answers.push(row);
     persist();
     return Promise.resolve([row]);
@@ -193,8 +203,82 @@
       .filter(function(r){ return r.room === roomOf() && r.question_id === parseInt(questionId, 10); })
       .sort(function(a, b){ return a.id - b.id; })
       .slice(0, 500)
-      .map(function(r){ return {id: r.id, question_id: r.question_id, display_name: r.display_name, choice: r.choice, created_at: r.created_at}; });
+      .map(function(r){ return {id: r.id, question_id: r.question_id, display_name: r.display_name, choice: r.choice, text: r.text || "", created_at: r.created_at}; });
     return Promise.resolve(rows);
+  }
+
+  var DEVICE_KEY = "isad_classflow_device_id_v1";
+  function getDeviceId(){
+    try {
+      var id = localStorage.getItem(DEVICE_KEY);
+      if(id && id.length >= 8) return id;
+      id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      localStorage.setItem(DEVICE_KEY, id);
+      return id;
+    } catch(e){ return "dev-" + Date.now().toString(36) + Math.random().toString(36).slice(2); }
+  }
+  function attendanceSnapshot(){
+    var d = state.data;
+    var signedIn = Object.keys(d.attendance || {}).map(function(k){ return d.attendance[k]; })
+      .filter(function(x){ return x.room === roomOf(); }).sort(function(a, b){ return a.ts - b.ts; });
+    var inIds = {};
+    signedIn.forEach(function(x){ inIds[x.deviceId] = true; });
+    var lastOut = {};
+    (d.attendanceLog || []).forEach(function(x){ if(x.room === roomOf() && x.action === "out") lastOut[x.deviceId] = x; });
+    var signedOut = Object.keys(lastOut).filter(function(k){ return !inIds[k]; }).map(function(k){
+      var out = lastOut[k];
+      var ins = (d.attendanceLog || []).filter(function(y){ return y.deviceId === k && y.action === "in"; });
+      return {deviceId: k, nickname: out.nickname, room: roomOf(), inTime: ins.length ? ins[ins.length - 1].time : "", outTime: out.time};
+    });
+    return {
+      signedIn: signedIn, signedOut: signedOut,
+      count: {in: signedIn.length, out: signedOut.length, total: signedIn.length + signedOut.length},
+      log: (d.attendanceLog || []).filter(function(x){ return x.room === roomOf(); }).slice(-200).reverse(),
+      seq: d.seq.attendance || 0
+    };
+  }
+  function checkIn(nickname){
+    if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签到"});
+    var dev = getDeviceId(), name = trim(nickname || state.identity.nickname);
+    var d = state.data;
+    if(!d.attendance) d.attendance = {};
+    if(!d.deviceNames) d.deviceNames = {};
+    if(!d.attendanceLog) d.attendanceLog = [];
+    var bound = d.deviceNames[dev];
+    if(bound && bound !== name) return Promise.resolve({ok: false, error: "本设备已以「" + bound + "」签到，不能换姓名重复签到", boundName: bound});
+    if(d.attendance[dev]) return Promise.resolve({ok: true, already: true, record: d.attendance[dev], count: attendanceSnapshot().count});
+    var rec = {deviceId: dev, nickname: name, room: roomOf(), inTime: new Date().toISOString(), ts: Date.now()};
+    d.deviceNames[dev] = name;
+    d.attendance[dev] = rec;
+    d.attendanceLog.push({id: ++d.seq.attendance, deviceId: dev, nickname: name, room: roomOf(), action: "in", time: rec.inTime, ts: rec.ts});
+    d.attendanceLog = d.attendanceLog.slice(-500);
+    persist();
+    return Promise.resolve({ok: true, already: false, record: rec, count: attendanceSnapshot().count});
+  }
+  function checkOut(){
+    if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签退"});
+    var dev = getDeviceId(), d = state.data;
+    var existing = (d.attendance || {})[dev];
+    if(!existing) return Promise.resolve({ok: false, error: "本设备尚未签到"});
+    delete d.attendance[dev];
+    var outTime = new Date().toISOString();
+    d.attendanceLog.push({id: ++d.seq.attendance, deviceId: dev, nickname: existing.nickname, room: roomOf(), action: "out", time: outTime, ts: Date.now()});
+    d.attendanceLog = d.attendanceLog.slice(-500);
+    persist();
+    return Promise.resolve({ok: true, record: {deviceId: dev, nickname: existing.nickname, inTime: existing.inTime, outTime: outTime}, count: attendanceSnapshot().count});
+  }
+  function fetchAttendance(){ return Promise.resolve(attendanceSnapshot()); }
+  function sync(since){
+    var s = since || {}, dm = parseInt(s.dm, 10) || 0, q = parseInt(s.q, 10) || 0, att = parseInt(s.att, 10) || 0;
+    var snap = attendanceSnapshot();
+    return Promise.resolve({
+      ok: true,
+      danmaku: state.data.danmaku.filter(function(r){ return r.room === roomOf() && r.id > dm; }).sort(function(a,b){return a.id-b.id;}).slice(0, 100),
+      questions: state.data.questions.filter(function(r){ return r.room === roomOf() && r.published && r.id > q; }).sort(function(a,b){return a.id-b.id;}).slice(0, 100)
+        .map(function(r){ return {id: r.id, room: r.room, type: r.type || "choice", stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; }),
+      attSeq: snap.seq,
+      attendance: att < snap.seq ? snap : null
+    });
   }
 
   function poll(task, ms){
@@ -209,7 +293,7 @@
   }
 
   function clearAll(){
-    state.data = {danmaku: [], questions: [], answers: [], seq: {danmaku: 0, questions: 0, answers: 0}};
+    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
     state.usedTeacherCodes = [];
     try {
       localStorage.removeItem(DATA_KEY);
@@ -233,6 +317,11 @@
     hasDemoCode: hasDemoCode,
     checkTeacherCode: checkTeacherCode,
     getTeacherToken: getTeacherToken,
+    getDeviceId: getDeviceId,
+    checkIn: checkIn,
+    checkOut: checkOut,
+    fetchAttendance: fetchAttendance,
+    sync: sync,
     saveRoster: saveRoster,
     loadRoster: loadRoster,
     sendDanmaku: sendDanmaku,

@@ -11,6 +11,7 @@
 
   var ID_KEY = "isad_classflow_live_identity_v1";
   var TOKEN_KEY = "isad_classflow_teacher_token_v1";
+  var DEVICE_KEY = "isad_classflow_device_id_v1";
   var CFG = {
     endpoint: "lan://classroom-server",
     publishableKey: "lan-classroom-only",
@@ -38,6 +39,19 @@
     try { localStorage.removeItem(ID_KEY); } catch(e){}
   }
   function roomOf(){ return (state.identity && state.identity.room) || CFG.defaultRoom; }
+
+  /* 设备唯一标识：同一浏览器持久保存，用于防止同一设备以多个姓名签到 */
+  function getDeviceId(){
+    try {
+      var id = localStorage.getItem(DEVICE_KEY);
+      if(id && id.length >= 8) return id;
+      id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      localStorage.setItem(DEVICE_KEY, id);
+      return id;
+    } catch(e){
+      return "dev-" + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    }
+  }
 
   function withShare(path){
     var suf = window.__CF_SUF || "";
@@ -127,12 +141,34 @@
     if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可撤回题目"));
     return post("/api/questions/withdraw", {id: Number(id)});
   }
-  function submitAnswer(questionId, choice){
+  function submitAnswer(questionId, choice, text){
     if(!state.identity) return Promise.reject(new Error("请先进入课堂"));
-    return post("/api/answers", {question_id: parseInt(questionId, 10), choice: parseInt(choice, 10)});
+    var body = {question_id: parseInt(questionId, 10), choice: parseInt(choice, 10)};
+    if(text) body.text = String(text);
+    return post("/api/answers", body);
   }
   function fetchAnswers(questionId){
     return api("/api/answers?room=" + encodeURIComponent(roomOf()) + "&question_id=" + parseInt(questionId, 10), "GET");
+  }
+  function checkIn(nickname){
+    if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签到"});
+    return post("/api/attendance/in", {deviceId: getDeviceId(), nickname: trim(nickname || state.identity.nickname)})
+      .catch(function(e){ return {ok: false, error: e.message}; });
+  }
+  function checkOut(){
+    if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签退"});
+    return post("/api/attendance/out", {deviceId: getDeviceId()})
+      .catch(function(e){ return {ok: false, error: e.message}; });
+  }
+  function fetchAttendance(){
+    return api("/api/attendance?room=" + encodeURIComponent(roomOf()), "GET");
+  }
+  function sync(since){
+    var s = since || {};
+    return api("/api/sync?room=" + encodeURIComponent(roomOf()) +
+      "&sinceDm=" + (parseInt(s.dm, 10) || 0) +
+      "&sinceQ=" + (parseInt(s.q, 10) || 0) +
+      "&sinceAtt=" + (parseInt(s.att, 10) || 0), "GET");
   }
   function poll(task, ms){
     var timer = null, stopped = false;
@@ -168,6 +204,11 @@
     hasTeacherSession: hasTeacherSession,
     checkTeacherCode: checkTeacherCode,
     getTeacherToken: getTeacherToken,
+    getDeviceId: getDeviceId,
+    checkIn: checkIn,
+    checkOut: checkOut,
+    fetchAttendance: fetchAttendance,
+    sync: sync,
     saveRoster: saveRoster,
     loadRoster: loadRoster,
     sendDanmaku: sendDanmaku,

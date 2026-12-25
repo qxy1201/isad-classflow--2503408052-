@@ -29,8 +29,9 @@ var DB_FILE = process.env.CLASSROOM_DB_FILE
 function emptyDb(){
   return {
     danmaku: [], questions: [], answers: [],
-    seq: {danmaku: 0, questions: 0, answers: 0},
-    code: null, usedCodes: [], sessions: [], roster: null
+    seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0},
+    code: null, usedCodes: [], sessions: [], roster: null,
+    attendance: {}, deviceNames: {}, attendanceLog: []
   };
 }
 
@@ -63,6 +64,33 @@ function persist(){
 function trim(v){ return String(v == null ? "" : v).trim(); }
 function sha256(str){ return crypto.createHash("sha256").update(String(str), "utf8").digest("hex"); }
 function nowIso(){ return new Date().toISOString(); }
+
+function attendanceSnapshot(room){
+  var r = room || "ISAD-2026";
+  var signedIn = Object.keys(db.attendance).map(function(k){ return db.attendance[k]; })
+    .filter(function(x){ return x.room === r; })
+    .sort(function(a, b){ return a.ts - b.ts; });
+  var inIds = {};
+  signedIn.forEach(function(x){ inIds[x.deviceId] = true; });
+  var lastOut = {};
+  db.attendanceLog.forEach(function(x){
+    if(x.room === r && x.action === "out") lastOut[x.deviceId] = x;
+  });
+  var signedOut = Object.keys(lastOut).filter(function(k){ return !inIds[k]; })
+    .map(function(k){
+      var out = lastOut[k];
+      var ins = db.attendanceLog.filter(function(y){ return y.deviceId === k && y.action === "in"; });
+      var entry = ins.length ? ins[ins.length - 1] : null;
+      return {deviceId: k, nickname: out.nickname, room: r, inTime: entry ? entry.time : "", outTime: out.time};
+    }).sort(function(a, b){ return (a.inTime || "").localeCompare(b.inTime || ""); });
+  return {
+    signedIn: signedIn,
+    signedOut: signedOut,
+    count: {in: signedIn.length, out: signedOut.length, total: signedIn.length + signedOut.length},
+    log: db.attendanceLog.filter(function(x){ return x.room === r; }).slice(-200).reverse(),
+    seq: db.seq.attendance
+  };
+}
 
 function send(res, status, obj, isHtml){
   var body = isHtml ? String(obj) : JSON.stringify(obj);
@@ -252,7 +280,7 @@ function handleApi(req, res, url){
     var list = db.questions.filter(function(r){ return r.room === qr && r.published && r.id > qs; })
       .sort(function(a, b){ return a.id - b.id; }).slice(0, 100)
       /* 答案列隔离：与线上列级权限一致 */
-      .map(function(r){ return {id: r.id, room: r.room, stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; });
+      .map(function(r){ return {id: r.id, room: r.room, type: r.type || "choice", stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; });
     send(res, 200, list);
     return;
   }
@@ -262,16 +290,23 @@ function handleApi(req, res, url){
       if(!requireTeacher(id)){ send(res, 403, {error: "仅教师可发布题目"}); return; }
       var qq = b.q || {}, stem = trim(qq.stem).slice(0, 500);
       if(!stem){ send(res, 400, {error: "题干不能为空"}); return; }
+      var qtype = ["choice", "judge", "subjective"].indexOf(qq.type) > -1 ? qq.type : "choice";
+      var opts = qtype === "judge" ? ["正确", "错误"]
+        : qtype === "subjective" ? []
+        : (qq.options || []).map(function(o){ return trim(o).slice(0, 120); }).filter(Boolean).slice(0, 5);
+      if(qtype === "choice" && opts.length < 2){ send(res, 400, {error: "选择题至少填写两个选项"}); return; }
+      var ansIdx = parseInt(qq.answer_index, 10);
+      if(ansIdx < 0 || ansIdx >= opts.length) ansIdx = 0;
       var row = {
-        id: ++db.seq.questions, room: id.room, stem: stem,
-        options: JSON.stringify((qq.options || []).map(function(o){ return trim(o).slice(0, 120); }).filter(Boolean)),
-        answer_index: parseInt(qq.answer_index, 10) >= 0 ? parseInt(qq.answer_index, 10) : 0,
+        id: ++db.seq.questions, room: id.room, type: qtype, stem: stem,
+        options: JSON.stringify(opts),
+        answer_index: ansIdx,
         explanation: trim(qq.explanation || "").slice(0, 500),
         published: true, updated_at: nowIso(), created_at: nowIso()
       };
       db.questions.push(row);
       persist();
-      send(res, 200, [{id: row.id, stem: row.stem, options: row.options, published: true, created_at: row.created_at}]);
+      send(res, 200, [{id: row.id, type: qtype, stem: row.stem, options: row.options, published: true, created_at: row.created_at}]);
     }).catch(function(e){ send(res, 400, {error: e.message}); });
     return;
   }
@@ -298,12 +333,76 @@ function handleApi(req, res, url){
       var id = identityOf(b);
       if(!id){ send(res, 400, {error: "请先进入课堂"}); return; }
       var questionId = parseInt(b.question_id, 10), choice = parseInt(b.choice, 10);
-      if(!questionId || choice < 0){ send(res, 400, {error: "作答无效"}); return; }
-      var row = {id: ++db.seq.answers, question_id: questionId, room: id.room, display_name: id.nickname, choice: choice, created_at: nowIso()};
+      var text = trim(b.text).slice(0, 1000);
+      if(isNaN(choice)) choice = -1;
+      if(!questionId || (choice < 0 && !text)){ send(res, 400, {error: "作答无效"}); return; }
+      var row = {id: ++db.seq.answers, question_id: questionId, room: id.room, display_name: id.nickname, choice: choice, text: text, created_at: nowIso()};
       db.answers.push(row);
       persist();
       send(res, 200, [row]);
     }).catch(function(e){ send(res, 400, {error: e.message}); });
+    return;
+  }
+  if(p === "/api/attendance/in" && req.method === "POST"){
+    readBody(req).then(function(b){
+      var id = identityOf(b);
+      if(!id || id.role !== "student"){ send(res, 403, {ok: false, error: "仅学生端可签到"}); return; }
+      var deviceId = trim(b.deviceId);
+      var nickname = trim(b.nickname || id.nickname);
+      if(deviceId.length < 8 || !nickname){ send(res, 400, {ok: false, error: "缺少设备标识或姓名"}); return; }
+      var bound = db.deviceNames[deviceId];
+      if(bound && bound !== nickname){
+        send(res, 403, {ok: false, error: "本设备已以「" + bound + "」签到，不能换姓名重复签到", boundName: bound});
+        return;
+      }
+      var existing = db.attendance[deviceId];
+      if(existing){ send(res, 200, {ok: true, already: true, record: existing, count: attendanceSnapshot(id.room).count}); return; }
+      var rec = {deviceId: deviceId, nickname: nickname, room: id.room, inTime: nowIso(), ts: Date.now()};
+      db.deviceNames[deviceId] = nickname;
+      db.attendance[deviceId] = rec;
+      db.attendanceLog.push({id: ++db.seq.attendance, deviceId: deviceId, nickname: nickname, room: id.room, action: "in", time: rec.inTime, ts: rec.ts});
+      db.attendanceLog = db.attendanceLog.slice(-500);
+      persist();
+      send(res, 200, {ok: true, already: false, record: rec, count: attendanceSnapshot(id.room).count});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
+    return;
+  }
+  if(p === "/api/attendance/out" && req.method === "POST"){
+    readBody(req).then(function(b){
+      var id = identityOf(b);
+      if(!id || id.role !== "student"){ send(res, 403, {ok: false, error: "仅学生端可签退"}); return; }
+      var deviceId = trim(b.deviceId);
+      var existing = db.attendance[deviceId];
+      if(!existing){ send(res, 200, {ok: false, error: "本设备尚未签到"}); return; }
+      delete db.attendance[deviceId];
+      var outTime = nowIso();
+      db.attendanceLog.push({id: ++db.seq.attendance, deviceId: deviceId, nickname: existing.nickname, room: id.room, action: "out", time: outTime, ts: Date.now()});
+      db.attendanceLog = db.attendanceLog.slice(-500);
+      persist();
+      send(res, 200, {ok: true, record: {deviceId: deviceId, nickname: existing.nickname, inTime: existing.inTime, outTime: outTime}, count: attendanceSnapshot(id.room).count});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
+    return;
+  }
+  if(p === "/api/attendance" && req.method === "GET"){
+    send(res, 200, attendanceSnapshot(q.get("room") || "ISAD-2026"));
+    return;
+  }
+  /* 聚合增量同步：教师端一次请求拿全弹幕/题目/考勤变化，避免多次全量请求造成卡顿 */
+  if(p === "/api/sync" && req.method === "GET"){
+    var sRoom = q.get("room") || "ISAD-2026";
+    var sDm = parseInt(q.get("sinceDm"), 10) || 0;
+    var sQ = parseInt(q.get("sinceQ"), 10) || 0;
+    var sAtt = parseInt(q.get("sinceAtt"), 10) || 0;
+    var dmRows = db.danmaku.filter(function(r){ return r.room === sRoom && r.id > sDm; })
+      .sort(function(a, b){ return a.id - b.id; }).slice(0, 100);
+    var qRows = db.questions.filter(function(r){ return r.room === sRoom && r.published && r.id > sQ; })
+      .sort(function(a, b){ return a.id - b.id; }).slice(0, 100)
+      .map(function(r){ return {id: r.id, room: r.room, type: r.type || "choice", stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; });
+    send(res, 200, {
+      ok: true, danmaku: dmRows, questions: qRows,
+      attSeq: db.seq.attendance,
+      attendance: sAtt < db.seq.attendance ? attendanceSnapshot(sRoom) : null
+    });
     return;
   }
   if(p === "/api/reset" && req.method === "POST"){

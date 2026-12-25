@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ClassFlow · 课堂互动｜瞿欣媛 2503408052</title>
+  <title>ClassFlow · 课堂互动</title>
   <script>
   (function(){
     var m = /[?&]sharecode=([^&]+)/.exec(location.search);
@@ -17,35 +17,29 @@
     <div class="sitebar-in">
       <div class="brand">
         <span class="brand-mark">CF</span>
-        <span class="brand-text">ClassFlow <small>《信息系统分析与设计》课堂互动</small></span>
+        <span class="brand-text">ClassFlow <small>课堂互动</small></span>
       </div>
       <div class="sitebar-right">
         <span class="mode-badge" id="modeBadge">检测中…</span>
-        <a class="sitebar-link" href="#help">使用说明</a>
       </div>
     </div>
   </header>
 
   <main class="app-wrap">
-    <div class="app-intro">
-      <h1>进入课堂</h1>
-      <p>请选择身份。教师端负责导入名单、发布题目与管理弹幕；学生端只需发弹幕与作答，无需导入名单。</p>
-    </div>
-
     <div class="role-grid">
       <section class="role-card teacher" aria-labelledby="teacherTitle">
         <div class="role-head">
           <span class="role-icon">教</span>
           <div>
             <h2 id="teacherTitle">教师端</h2>
-            <p>名单导入 · 发题 · 弹幕管理 · 答题统计</p>
+            <p>导入名单 · 发题 · 看签到与统计</p>
           </div>
         </div>
         <form id="teacherForm" class="role-form">
           <label>课堂号<input id="tRoom" type="text" maxlength="24" value="ISAD-2026" required></label>
           <label>教师姓名<input id="tName" type="text" maxlength="40" placeholder="例如：张老师" required></label>
-          <label id="codeLabel"><span id="codeLabelText">设定本次课堂码</span><input id="tCode" type="password" autocomplete="off" placeholder="首次使用请设定，仅存哈希、明文不入库" required></label>
-          <p class="role-hint" id="codeHint">课堂码由教师线下告知学生，同一码本会话仅可使用一次；名单导入仅限通过验证的教师端。</p>
+          <label id="codeLabel"><span id="codeLabelText">设定本次课堂码</span><input id="tCode" type="password" autocomplete="off" placeholder="首次使用请设定课堂码" required></label>
+          <p class="role-hint" id="codeHint">首次由教师设定课堂码并进入。</p>
           <button class="role-btn" id="tSubmit" type="submit">设定课堂码并进入教师端</button>
         </form>
       </section>
@@ -55,37 +49,28 @@
           <span class="role-icon">学</span>
           <div>
             <h2 id="studentTitle">学生端</h2>
-            <p>发弹幕 · 查看题目 · 作答</p>
+            <p>签到 · 发弹幕 · 看题作答</p>
           </div>
         </div>
         <form id="studentForm" class="role-form">
           <label>课堂号<input id="sRoom" type="text" maxlength="24" value="ISAD-2026" required></label>
-          <label>昵称<input id="sName" type="text" maxlength="40" placeholder="例如：张三" required></label>
-          <p class="role-hint">输入课堂号与昵称即可进入，无需课堂码，也没有名单导入功能。弹幕与题目每 2 秒自动同步，无需刷新页面。</p>
+          <label>姓名 / 昵称<input id="sName" type="text" maxlength="40" placeholder="填写真实姓名用于签到" required></label>
+          <p class="role-hint">进入后先点「签到」，下课前点「签退」；同一设备只能用一个姓名签到。</p>
           <button class="role-btn" type="submit">进入课堂</button>
         </form>
       </section>
     </div>
 
     <section class="help-strip" id="help">
-      <h3>如何投入课堂使用</h3>
+      <h3>上课三步</h3>
       <div class="help-grid" id="helpGrid">
-        <div><b>① 教师先打开本网址</b><span>首次使用由教师设定一次性课堂码（仅存哈希、明文不入库），再把这个网址发给大家。</span></div>
-        <div><b>② 教师端导入名单</b><span>验证进入教师端后点「导入名单」，粘贴或选文件；A1 逐行校验并给出「成功 / 跳过」汇总，名单保存在服务端。</span></div>
-        <div><b>③ 大家打开同一网址参与</b><span>选学生端填课堂号与昵称即可发弹幕、看题作答，无需装软件、不限网络；数据每 2 秒自动同步。</span></div>
+        <div><b>① 教师先打开本页</b><span>设定课堂码 → 进入教师端 → 导入学生名单。</span></div>
+        <div><b>② 把本页网址发给学生</b><span>学生选「学生端」填课堂号与姓名进入，点「签到」。</span></div>
+        <div><b>③ 课堂互动</b><span>教师端可看签到人数、名单与时间，发题、管弹幕、看统计；下课前学生点「签退」。</span></div>
       </div>
-      <p class="help-foot" id="runStatus">当前为在线共享模式：所有人打开同一个网址，弹幕、题目与答卷由服务端共享；名单仅教师端导入与查看。</p>
-      <details class="doc-links">
-        <summary>课程作业材料（D1–D8 与复核入口）</summary>
-        <p>自建仓库 <a href="https://github.com/qxy1201/isad-classflow--2503408052-" target="_blank" rel="noopener noreferrer">qxy1201/isad-classflow--2503408052-</a> ·
-        <a href="01-规划与可行性.md">D1 规划</a> · <a href="02-需求分析.md">D2 需求</a> · <a href="03-总体设计.md">D3 总体设计</a> ·
-        <a href="04-详细设计.md">D4 详细设计</a> · <a href="06-测试报告.md">D6 测试</a> · <a href="07-部署交付.md">D7 部署交付</a> ·
-        <a href="08-AI交互过程证明.md">D8 交互证明</a> · <a href="server/README.md">局域网服务说明</a></p>
-      </details>
+      <p class="help-foot" id="runStatus"></p>
     </section>
   </main>
-
-  <footer class="footer">ClassFlow · 信息系统分析与设计期末上机 · 瞿欣媛 2503408052</footer>
 
   <script>
   (function(){
@@ -96,12 +81,6 @@
   </script>
   <script>
   (function(){
-    var suf = window.__CF_SUF || "";
-    if(suf){
-      Array.prototype.forEach.call(document.querySelectorAll(".doc-links a[href^='0'],.doc-links a[href^='server']"), function(a){
-        if(a.href.indexOf("http") !== 0) a.setAttribute("href", a.getAttribute("href") + suf);
-      });
-    }
     var C = window.ClassFlowCloud;
     var CF = window.ClassFlow;
     var badge = document.getElementById("modeBadge");
@@ -114,13 +93,9 @@
     var localToken = (C && C.getTeacherToken) ? C.getTeacherToken() : null;
     var hasCode = false, hasSession = false;
 
-    badge.textContent = isLan ? "在线共享课堂" : "单机体验";
+    badge.textContent = isLan ? "在线课堂" : "单机体验";
     badge.className = "mode-badge " + (isLan ? "lan" : "local");
-    if(isLan){
-      runStatus.innerHTML = "当前为在线共享模式：所有人打开同一个网址，弹幕、题目与答卷由服务端共享；名单仅教师端导入与查看。";
-    } else {
-      runStatus.innerHTML = "当前为单机体验：数据只留在浏览器本机；多人上课请打开已发布的在线网址。";
-    }
+    runStatus.textContent = isLan ? "所有人打开同一个网址即可一起上课。" : "当前为单机体验，多人上课请打开已发布的在线网址。";
     try {
       var lastId = JSON.parse(localStorage.getItem("isad_classflow_live_identity_v1") || "null");
       if(lastId && lastId.role === "teacher" && lastId.nickname){
@@ -135,27 +110,27 @@
       hasCode = !!code; hasSession = !!session;
       if(canResume()){
         codeLabel.textContent = "教师身份已验证";
-        codeInput.placeholder = "无需重新输入课堂码，可直接恢复教师端";
+        codeInput.placeholder = "无需重新输入课堂码";
         codeInput.required = false;
-        codeHint.textContent = "检测到本设备的教师会话令牌，填写姓名即可恢复教师端；退出或刷新不会把你锁在门外。";
+        codeHint.textContent = "填写姓名即可回到教师端，退出不会丢失身份。";
         tSubmit.textContent = "恢复教师端";
       } else if(hasCode){
-        codeLabel.textContent = "教师一次性课堂码";
-        codeInput.placeholder = "输入已设定的课堂码，本会话仅用一次";
+        codeLabel.textContent = "教师课堂码";
+        codeInput.placeholder = "输入本次课堂码";
         codeInput.required = true;
-        codeHint.textContent = "课堂码已设定且仅保存哈希；验证一次后即作废，可在工作台重设。名单导入仅限教师端。";
+        codeHint.textContent = "输入已设定的课堂码进入教师端；用过后可在工作台重设。";
         tSubmit.textContent = "验证并进入教师端";
       } else if(hasSession){
         codeLabel.textContent = "已有教师在线";
         codeInput.placeholder = "请向原教师获取新课堂码";
         codeInput.required = true;
-        codeHint.textContent = "已有教师会话在线，为防止学生端重设课堂码，新课堂码须由原教师端工作台「重设课堂码」生成。";
+        codeHint.textContent = "新课堂码需由原教师在工作台「重设课堂码」生成。";
         tSubmit.textContent = "用新课堂码验证进入";
       } else {
         codeLabel.textContent = "设定本次课堂码";
-        codeInput.placeholder = "首次使用由教师设定，仅存哈希、一次性使用";
+        codeInput.placeholder = "首次使用由教师设定";
         codeInput.required = true;
-        codeHint.textContent = "请先由教师设定课堂码（仅存哈希、一次性使用），再把这个网址发给大家；名单导入仅限教师端。";
+        codeHint.textContent = "设定后请记住，用来进入教师端。";
         tSubmit.textContent = "设定课堂码并进入教师端";
       }
     }
@@ -201,7 +176,7 @@
       e.preventDefault();
       var room = document.getElementById("sRoom").value.trim() || "ISAD-2026";
       var name = document.getElementById("sName").value.trim();
-      if(!name){ fail("请填写昵称"); return; }
+      if(!name){ fail("请填写姓名"); return; }
       CF.enterAs("student", room, name).catch(function(err){ fail(err.message || "进入学生端失败"); });
     });
   })();

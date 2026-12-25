@@ -42,6 +42,14 @@ ok("首页不自动加载名单样例脚本", !/<script[^>]+src="[^"]*roster-sam
 const scriptTags = (html.match(/<script[^>]+src="[^"]+"/g) || []).join(" ");
 ok("页面未加载真实云端脚本（避免写线上）", scriptTags.indexOf("classflow-cloud.js") === -1 && scriptTags.indexOf("workbuddy-cloud-sdk") === -1, scriptTags);
 ok("页面不含明文课堂码常量", !/teacherCode\s*[:=]\s*["'][^"']+["']/i.test(html));
+ok("首页仅保留上课指导（已删成果介绍与作业材料）", html.indexOf("课程作业材料") === -1 && html.indexOf("D1–D8") === -1 && html.indexOf("上课三步") > -1);
+const css = fs.readFileSync(path.join(ROOT, "05-实施成果/demo/classflow-demo.css"), "utf8");
+ok("弹幕六色底色横向飘过", ["cf-dm-pink","cf-dm-amber","cf-dm-mint","cf-dm-sky","cf-dm-violet","cf-dm-peach"].every(c => css.indexOf("." + c) > -1) && css.indexOf("@keyframes cf-move") > -1);
+ok("考勤统计与名单表格样式齐备", css.indexOf(".cf-att-stat") > -1 && css.indexOf(".cf-att-table") > -1);
+const coreSrc = fs.readFileSync(path.join(ROOT, "05-实施成果/classflow.js"), "utf8");
+ok("教师端先选题型再按类型出表单", coreSrc.indexOf('data-qtype="choice"') > -1 && coreSrc.indexOf("cfQFormChoice") > -1 && coreSrc.indexOf("cfQFormJudge") > -1 && coreSrc.indexOf("cfQFormSubjective") > -1 && coreSrc.indexOf('id="cfQOpt') > -1);
+ok("主观题学生端有题干与文字作答区", coreSrc.indexOf("cfSubjAnswer") > -1 && coreSrc.indexOf("submitSubjective") > -1);
+ok("题型卡片与主观题作答区样式齐备", css.indexOf(".cf-qtypes") > -1 && css.indexOf(".cf-q-textarea") > -1);
 
 const mockSrc = fs.readFileSync(path.join(ROOT, "05-实施成果/demo/mock-cloud.js"), "utf8");
 const store = {};
@@ -180,6 +188,21 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("课堂码验证后即作废（不卡在已用码页面）", (await C2.hasDemoCode()) === false);
   ok("已用课堂码不可重复验证", (await CF2.unlockTeacher("guard-code-2026")) === false);
   ok("首页支持教师凭令牌恢复教师端", html.indexOf("恢复教师端") > -1 && html.indexOf("hasTeacherSession") > -1);
+  ok("核心脚本采用单路聚合增量同步", core.indexOf("C.sync(") > -1 && core.indexOf("cf-danmaku-item ") > -1);
+
+  await C2.setIdentity("student", "ISAD-2026", "签到同学");
+  const dev = C2.getDeviceId();
+  ok("设备标识稳定生成", typeof dev === "string" && dev.length >= 8 && C2.getDeviceId() === dev);
+  let ar = await C2.checkIn("签到同学");
+  ok("单机模式学生签到成功", ar.ok === true && ar.record.deviceId === dev);
+  ar = await C2.checkIn("换名同学");
+  ok("单机模式同设备换名签到被拒", ar.ok === false && ar.boundName === "签到同学");
+  ar = await C2.checkOut();
+  ok("单机模式学生签退成功", ar.ok === true);
+  ar = await C2.fetchAttendance();
+  ok("单机模式考勤统计可读", ar.count.in === 0 && ar.count.out === 1 && !!ar.signedOut[0].outTime);
+  const sy = await C2.sync({dm: 0, q: 0, att: 0});
+  ok("单机模式聚合同步接口可用", sy.ok === true && typeof sy.attSeq === "number");
 
   console.log("\n演示页自检结果：" + pass + " 通过 / " + fail + " 失败");
   process.exit(fail ? 1 : 0);

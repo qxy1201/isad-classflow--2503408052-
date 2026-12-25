@@ -138,6 +138,44 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     r = await req("GET", "/api/questions?room=ISAD-2026&since=0");
     ok("撤回后学生端不再看到题目", r.json.length === 0);
 
+    /* 三种题型与主观题文字作答 */
+    r = await req("POST", "/api/questions", {identity: teacher, q: {type: "choice", stem: "三选项题", options: ["甲", "乙", "丙", "", ""], answer_index: 2}});
+    ok("选择题只保留填过的选项", r.status === 200 && r.json.length === 1 && r.json[0].type === "choice" && JSON.parse(r.json[0].options).length === 3);
+    r = await req("POST", "/api/questions", {identity: teacher, q: {type: "judge", stem: "判断题", answer_index: 1}});
+    ok("判断题固定正确/错误两项", r.status === 200 && JSON.parse(r.json[0].options).join(",") === "正确,错误");
+    r = await req("POST", "/api/questions", {identity: teacher, q: {type: "subjective", stem: "简答题", explanation: "参考答案"}});
+    const subjId = r.json[0].id;
+    ok("主观题无选项且带类型", r.json[0].type === "subjective" && r.json[0].options === "[]");
+    r = await req("POST", "/api/answers", {identity: student, question_id: subjId, choice: -1, text: "我的文字作答"});
+    ok("主观题文字作答可提交", r.status === 200 && r.json.length === 1 && r.json[0].text === "我的文字作答");
+    r = await req("GET", "/api/sync?room=ISAD-2026&sinceDm=0&sinceQ=0&sinceAtt=0");
+    ok("聚合题目投影含类型且不含答案", r.json.questions.length === 3 && r.json.questions.every(function(x){ return x.type && x.answer_index === undefined && x.explanation === undefined; }));
+
+    /* 签到签退与同设备去重 */
+    const devA = "dev-student-a-0001", devB = "dev-student-b-0002";
+    r = await req("POST", "/api/attendance/in", {identity: student, deviceId: devA, nickname: "测试同学"});
+    ok("学生签到成功", r.status === 200 && r.json.ok === true && r.json.count.in === 1);
+    r = await req("POST", "/api/attendance/in", {identity: student, deviceId: devA, nickname: "测试同学"});
+    ok("同设备同名重复签到幂等（不重复计数）", r.json.ok === true && r.json.already === true && r.json.count.in === 1);
+    r = await req("POST", "/api/attendance/in", {identity: student, deviceId: devA, nickname: "换名同学"});
+    ok("同设备换姓名签到被拒绝", r.status === 403 && r.json.ok === false && r.json.boundName === "测试同学");
+    r = await req("POST", "/api/attendance/in", {identity: student, deviceId: devB, nickname: "另一位同学"});
+    ok("不同设备可独立签到", r.json.ok === true && r.json.count.in === 2);
+    r = await req("POST", "/api/attendance/out", {identity: student, deviceId: devA});
+    ok("学生签退成功", r.json.ok === true && r.json.count.in === 1 && r.json.count.out === 1);
+    r = await req("POST", "/api/attendance/in", {identity: student, deviceId: devA, nickname: "换名同学"});
+    ok("签退后同设备仍不能换姓名再签到", r.status === 403 && r.json.boundName === "测试同学");
+    r = await req("GET", "/api/attendance?room=ISAD-2026");
+    ok("教师端可读取签到人数、名单与时间", r.json.count.in === 1 && r.json.count.out === 1 &&
+      r.json.signedIn.length === 1 && !!r.json.signedIn[0].inTime &&
+      r.json.signedOut.length === 1 && !!r.json.signedOut[0].outTime);
+    r = await req("GET", "/api/sync?room=ISAD-2026&sinceDm=0&sinceQ=0&sinceAtt=0");
+    ok("聚合同步一次返回弹幕题目与考勤", r.json.ok === true && Array.isArray(r.json.danmaku) &&
+      Array.isArray(r.json.questions) && !!r.json.attendance && r.json.attSeq > 0);
+    ok("聚合同步题目投影不含答案列", r.json.questions.length === 0 || r.json.questions[0].answer_index === undefined);
+    r = await req("GET", "/api/sync?room=ISAD-2026&sinceDm=9999&sinceQ=9999&sinceAtt=9999");
+    ok("聚合同步按增量游标返回空集", r.json.danmaku.length === 0 && r.json.questions.length === 0 && r.json.attendance === null);
+
     r = await req("POST", "/api/reset", {});
     ok("重置接口清空数据", r.json.ok === true);
     r = await req("GET", "/api/danmaku?room=ISAD-2026&since=0");
