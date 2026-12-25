@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ClassFlow · Week16 可运行演示｜瞿欣媛 2503408052</title>
+  <link rel="stylesheet" href="05-实施成果/demo/classflow-demo.css">
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-top">
+        <div class="brandline">
+          <div class="brandmark">CF</div>
+          <div>
+            <h1>ClassFlow 课堂互动系统 · Week16 可运行演示</h1>
+            <p class="kicker">《信息系统分析与设计》期末上机 · 瞿欣媛 2503408052 · 自建仓库交付</p>
+          </div>
+        </div>
+        <span class="pill"><span class="dot"></span>本地模拟云端 · 零外网写入</span>
+      </div>
+      <p class="lead">
+        本页直接加载本次交付的 <code>05-实施成果/classflow.js</code>（未作任何改动），
+        并用 <code>05-实施成果/demo/mock-cloud.js</code> 提供与线上一致的云端接口。
+        因此你可以在浏览器里完整演示名单校验、教师身份验证、发弹幕、发题、答题与统计，
+        同时<strong>不触碰课程组线上云端生产数据</strong>（任务书 1.2 第 3 条红线）。
+      </p>
+      <div class="meta">
+        <span>交付物：D1–D8 全齐</span>
+        <span>改进：A1 名单健壮性 + A3 教师身份 + 方向 1 数据留存</span>
+        <span>测试：默认 12/12 · 注入 14/14 · 真实名单 15/15</span>
+      </div>
+    </section>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>现场演示怎么走</h2>
+        <p class="desc">按下面四步点，右下角 ClassFlow 悬浮条是真正的系统入口。</p>
+
+        <div class="step"><div class="step-n">1</div><div>
+          <b>展开悬浮条 → 名单</b>
+          <p>点右下角 <code>ClassFlow</code>，选「名单」。用左侧按钮一键载入样例，观察预览表的行号、红色/黄色高亮和「成功 N / 跳过 M」汇总。</p>
+        </div></div>
+        <div class="step"><div class="step-n">2</div><div>
+          <b>设定课堂码 → 教师身份（A3）</b>
+          <p>先在左侧输入一个现场临时课堂码并点「设定」，再在「互动 → 身份选教师」里输入同一个码。可连试两次验证「一次性」；源码不含任何明文课堂码。</p>
+        </div></div>
+        <div class="step"><div class="step-n">3</div><div>
+          <b>师生互动闭环</b>
+          <p>学生端发弹幕、教师端发布随堂题、学生端作答、教师端看统计。每 2 秒自动同步，学生端读不到答案列。</p>
+        </div></div>
+        <div class="step"><div class="step-n">4</div><div>
+          <b>数据留存（方向 1）</b>
+          <p>名单面板中可导出六字段 JSON（<code>序号/学号/姓名/专业/状态/备注</code>），与 <code>data/2026-12-18/ISAD-2026-roster.json</code> 口径一致。</p>
+        </div></div>
+      </section>
+
+      <section class="panel">
+        <h2>一键演示工具</h2>
+        <p class="desc">按钮只填充数据并触发页面自身流程，不绕过 classflow.js。</p>
+
+        <label class="cf-field"><span>A1 名单样例</span></label>
+        <div class="btnrow">
+          <button type="button" class="dbtn primary" id="btnAnomaly">载入异常样例并预览（A1）</button>
+          <button type="button" class="dbtn" id="btnReal">载入真实名单 75 条</button>
+        </div>
+        <p class="cf-sub">异常样例为构造脱敏数据：含重复学号、非法学号、专业缺省三类问题；真实名单取自教师公开授权测试数据。</p>
+
+        <label class="cf-field" style="margin-top:18px"><span>A3 现场设定一次性课堂码（仅存哈希，明文不入库）</span>
+          <input type="password" id="demoCode" class="codebox" autocomplete="off" placeholder="现场随口设定一个码，例如自定义 6 位以上字符">
+        </label>
+        <div class="btnrow">
+          <button type="button" class="dbtn primary" id="btnSetCode">设定课堂码</button>
+          <button type="button" class="dbtn ghost" id="btnReset">重置本页演示数据</button>
+        </div>
+
+        <div class="statusline" id="demoStatus">本地模拟云端已就绪，等待操作。</div>
+        <p class="note"><strong>安全边界：</strong>A3 为前端哈希 + 一次性课堂码，能挡住「看源码猜口令」，但不构成服务端级身份鉴权；高利害考核仍须线下核验。所有演示数据仅留本机浏览器，不写入线上云端。</p>
+      </section>
+    </div>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>方案速览</h2>
+        <p class="desc">为什么不是「局域网方案」？</p>
+        <table class="facts">
+          <tr><th>联网方式</th><td>沿用课程组云端三表 + 2 秒轮询，按「课堂号」聚合同一课堂；演示页改用本地模拟云端，接口完全一致。</td></tr>
+          <tr><th>与局域网的差别</th><td>局域网要全班连同一 WiFi、另配一台服务机，换教室即失效；云端方案只要求能上网，手机流量、换教室都能进同一个课堂号。</td></tr>
+          <tr><th>三个存储去向</th><td>互动数据 → 云端三表；名单/考勤 → GitHub 仓库六字段 JSON；本机缓存 → localStorage，可随时兜底。</td></tr>
+          <tr><th>三项落地改进</th><td>A1 名单校验（行号 + 高亮 + 汇总）；A3 课堂码 + SHA-256 哈希（弃用明文口令）；方向 1 数据留存规范与 75 条真实名单示例。</td></tr>
+        </table>
+      </section>
+
+      <section class="panel">
+        <h2>交付与复核</h2>
+        <p class="desc">判卷人可按下列命令在本仓库直接复核。</p>
+        <table class="facts">
+          <tr><th>运行网页</th><td>双击本 <code>index.html</code> 即可，无需服务器、无需联网。</td></tr>
+          <tr><th>语法检查</th><td><code>node --check 05-实施成果/classflow.js</code><br><code>node --check 05-实施成果/classflow-cloud.js</code></td></tr>
+          <tr><th>自动化测试</th><td><code>node 05-实施成果/tests/run-tests.js</code><br><code>node 05-实施成果/tests/real-roster-test.js</code></td></tr>
+          <tr><th>演示脚本</th><td><code>node 05-实施成果/demo/verify-demo.js</code>（校验演示页资源与本地模拟云端接口）</td></tr>
+          <tr><th>完整文档</th><td><code>01</code>–<code>08</code> 八份文档 + <code>CHANGELOG.md</code> + <code>data/2026-12-18/</code> 过程数据示例</td></tr>
+        </table>
+        <p class="note info">现场演示与验证记录、课程仓库 Issue 提交由本人于课堂当场完成后据实填写（见 <code>07-部署交付.md</code> §1.4），不由 AI 代填。</p>
+      </section>
+    </div>
+
+    <p class="footer">R-052 · 瞿欣媛 · 2503408052 · Week16 交付 · 本地模拟云端仅用于课堂演示，不写线上生产数据</p>
+  </main>
+
+  <script src="05-实施成果/demo/roster-sample.js"></script>
+  <script src="05-实施成果/demo/mock-cloud.js"></script>
+  <script src="05-实施成果/classflow.js"></script>
+  <script>
+  (function(){
+    "use strict";
+    var status = document.getElementById("demoStatus");
+    function say(msg){ if(status) status.textContent = msg; }
+
+    function ensureImportOpen(){
+      if(document.getElementById("cfInput")) return true;
+      var b = document.querySelector('#cfModal [data-cf-modal="import"]');
+      if(b){ b.click(); return !!document.getElementById("cfInput"); }
+      var dockBtn = document.querySelector('#cfDock [data-cf="roster"]');
+      if(dockBtn){
+        var tools = document.getElementById("cfTools");
+        if(tools && tools.hidden) document.getElementById("cfToggle").click();
+        dockBtn.click();
+      }
+      return !!document.getElementById("cfInput");
+    }
+    function loadSample(which, label){
+      if(!ensureImportOpen()){ say("请先展开右下角 ClassFlow 悬浮条。"); return; }
+      var input = document.getElementById("cfInput");
+      input.value = window.DEMO_SAMPLES[which];
+      var parse = document.getElementById("cfParse");
+      if(parse) parse.click();
+      say("已载入" + label + "，预览表已按 A1 规则校验并高亮问题行。");
+    }
+    document.getElementById("btnAnomaly").addEventListener("click", function(){
+      loadSample("anomaly", "构造异常样例");
+    });
+    document.getElementById("btnReal").addEventListener("click", function(){
+      loadSample("real", "教师授权真实名单 75 条");
+    });
+    document.getElementById("btnSetCode").addEventListener("click", function(){
+      var el = document.getElementById("demoCode");
+      var raw = el.value;
+      if(!raw.trim()){ say("请先输入一个现场临时课堂码。"); return; }
+      window.ClassFlowCloud.setDemoCode(raw).then(function(ok){
+        el.value = "";
+        say(ok ? "课堂码已设定：仅保存哈希，明文已弃用；进入教师角色时输入同一个码即可（一次性）。" : "设定失败。");
+      });
+    });
+    document.getElementById("btnReset").addEventListener("click", function(){
+      if(!confirm("确定清空本页演示名单、互动数据与课堂码吗？")) return;
+      window.ClassFlowCloud.clearAll();
+      location.reload();
+    });
+  })();
+  </script>
+</body>
+</html>

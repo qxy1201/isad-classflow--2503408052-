@@ -1,0 +1,233 @@
+/* ===========================================================
+   ClassFlow 本地模拟云端（Week16 演示用）· 零外网写入
+   目的：在不触碰课程组线上云端生产数据（任务书 1.2 第 3 条红线）
+         的前提下，提供与 classflow-cloud.js 完全一致的 API，
+         让 05-实施成果/classflow.js 原封不动运行并接受现场演示。
+   数据：仅保存在本页内存与 localStorage（前缀 cf_mock_），
+         不发起任何 fetch / XHR 请求。
+   A3：课堂码明文不入库、不落盘；由演示者现场设定，仅保留哈希。
+   =========================================================== */
+(function(){
+  "use strict";
+
+  var ID_KEY = "isad_classflow_live_identity_v1";
+  var DATA_KEY = "cf_mock_data_v1";
+  var CODE_KEY = "cf_mock_code_hash_v1";
+
+  var CFG = {
+    endpoint: "local-mock://classflow-demo",
+    publishableKey: "local-mock-only",
+    defaultRoom: "ISAD-2026",
+    pollMs: 2000,
+    mode: "local-mock"
+  };
+
+  var state = {
+    identity: null,
+    usedTeacherCodes: [],
+    data: {danmaku: [], questions: [], answers: [], seq: {danmaku: 0, questions: 0, answers: 0}}
+  };
+
+  function trim(v){ return String(v == null ? "" : v).trim(); }
+  function load(key, fallback){
+    try { var raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; }
+    catch(e){ return fallback; }
+  }
+  function save(key, val){
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch(e){}
+  }
+
+  function fnv1a(str){
+    var h = 0x811c9dc5;
+    for(var i = 0; i < str.length; i++){
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return ("00000000" + (h >>> 0).toString(16)).slice(-8);
+  }
+  function sha256Hex(str){
+    try {
+      var subtle = (window.crypto && window.crypto.subtle) ||
+                   (typeof globalThis !== "undefined" && globalThis.crypto && globalThis.crypto.subtle);
+      if(!subtle || typeof TextEncoder === "undefined") return Promise.resolve(null);
+      return subtle.digest("SHA-256", new TextEncoder().encode(str)).then(function(buf){
+        var bytes = new Uint8Array(buf), hex = "";
+        for(var i = 0; i < bytes.length; i++) hex += ("0" + bytes[i].toString(16)).slice(-2);
+        return hex;
+      }).catch(function(){ return null; });
+    } catch(e){ return Promise.resolve(null); }
+  }
+
+  /* 演示者现场设定一次性课堂码：只存哈希，不存明文 */
+  function setDemoCode(raw){
+    var code = trim(raw);
+    if(!code) return Promise.resolve(false);
+    return sha256Hex(code).then(function(hash){
+      var record = hash !== null
+        ? {algo: "sha256", hash: hash}
+        : {algo: "fnv1a", hash: fnv1a(code)};
+      save(CODE_KEY, record);
+      return true;
+    });
+  }
+  function hasDemoCode(){ return !!load(CODE_KEY, null); }
+  function checkTeacherCode(code){
+    var raw = trim(code);
+    var expected = load(CODE_KEY, null);
+    if(!raw || !expected) return Promise.resolve(false);
+    var verify = expected.algo === "sha256" ? sha256Hex(raw) : Promise.resolve(fnv1a(raw));
+    return verify.then(function(got){
+      if(got === null || got !== expected.hash) return false;
+      var consumed = expected.algo + ":" + got;
+      if(state.usedTeacherCodes.indexOf(consumed) > -1) return false;
+      state.usedTeacherCodes.push(consumed);
+      return true;
+    });
+  }
+
+  function roomOf(){ return (state.identity && state.identity.room) || CFG.defaultRoom; }
+  function loadIdentity(){
+    try {
+      var obj = JSON.parse(localStorage.getItem(ID_KEY) || "null");
+      return obj && obj.role && obj.nickname ? obj : null;
+    } catch(e){ return null; }
+  }
+  function setIdentity(role, room, nickname){
+    state.identity = {role: role, room: trim(room) || CFG.defaultRoom, nickname: trim(nickname) || "同学"};
+    save(ID_KEY, state.identity);
+    return state.identity;
+  }
+  function clearIdentity(){
+    state.identity = null;
+    try { localStorage.removeItem(ID_KEY); } catch(e){}
+  }
+  function persist(){ save(DATA_KEY, state.data); }
+
+  function sendDanmaku(text){
+    var id = state.identity;
+    if(!id) return Promise.reject(new Error("请先进入课堂"));
+    var content = trim(text).slice(0, 200);
+    if(!content) return Promise.reject(new Error("弹幕内容不能为空"));
+    var row = {id: ++state.data.seq.danmaku, room: id.room, content: content, nickname: id.nickname, visible: true, created_at: new Date().toISOString()};
+    state.data.danmaku.push(row);
+    persist();
+    return Promise.resolve([row]);
+  }
+  function fetchDanmaku(sinceId, limit){
+    var n = parseInt(sinceId, 10) || 0;
+    var cap = Math.min(parseInt(limit, 10) || 50, 100);
+    var rows = state.data.danmaku
+      .filter(function(r){ return r.room === roomOf() && r.id > n; })
+      .sort(function(a, b){ return a.id - b.id; })
+      .slice(0, cap)
+      .map(function(r){ return {id: r.id, room: r.room, content: r.content, nickname: r.nickname, visible: r.visible, created_at: r.created_at}; });
+    return Promise.resolve(rows);
+  }
+  function hideDanmaku(id){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可隐藏弹幕"));
+    var row = state.data.danmaku.filter(function(r){ return r.id === Number(id); })[0];
+    if(row){ row.visible = false; persist(); return Promise.resolve([{id: row.id, visible: false}]); }
+    return Promise.resolve([]);
+  }
+
+  function publishQuestion(q){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可发布题目"));
+    var stem = trim(q.stem).slice(0, 500);
+    if(!stem) return Promise.reject(new Error("题干不能为空"));
+    var row = {
+      id: ++state.data.seq.questions,
+      room: roomOf(),
+      stem: stem,
+      options: JSON.stringify((q.options || []).map(function(o){ return trim(o).slice(0, 120); }).filter(Boolean)),
+      answer_index: parseInt(q.answer_index, 10) >= 0 ? parseInt(q.answer_index, 10) : 0,
+      explanation: trim(q.explanation || "").slice(0, 500),
+      published: true,
+      updated_at: new Date().toISOString(),
+      created_at: new Date().toISOString()
+    };
+    state.data.questions.push(row);
+    persist();
+    return Promise.resolve([{id: row.id, stem: row.stem, options: row.options, published: true, created_at: row.created_at}]);
+  }
+  function fetchQuestions(sinceId){
+    /* 投影不含 answer_index / explanation，与线上列级权限一致 */
+    var n = parseInt(sinceId, 10) || 0;
+    var rows = state.data.questions
+      .filter(function(r){ return r.room === roomOf() && r.published && r.id > n; })
+      .sort(function(a, b){ return a.id - b.id; })
+      .slice(0, 100)
+      .map(function(r){ return {id: r.id, room: r.room, stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; });
+    return Promise.resolve(rows);
+  }
+  function withdrawQuestion(id){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师可撤回题目"));
+    var row = state.data.questions.filter(function(r){ return r.id === Number(id); })[0];
+    if(row){ row.published = false; row.updated_at = new Date().toISOString(); persist(); return Promise.resolve([{id: row.id, published: false}]); }
+    return Promise.resolve([]);
+  }
+
+  function submitAnswer(questionId, choice){
+    if(!state.identity) return Promise.reject(new Error("请先进入课堂"));
+    var qid = parseInt(questionId, 10), idx = parseInt(choice, 10);
+    if(!qid || idx < 0) return Promise.reject(new Error("作答无效"));
+    var row = {id: ++state.data.seq.answers, question_id: qid, room: roomOf(), display_name: state.identity.nickname, choice: idx, created_at: new Date().toISOString()};
+    state.data.answers.push(row);
+    persist();
+    return Promise.resolve([row]);
+  }
+  function fetchAnswers(questionId){
+    var rows = state.data.answers
+      .filter(function(r){ return r.room === roomOf() && r.question_id === parseInt(questionId, 10); })
+      .sort(function(a, b){ return a.id - b.id; })
+      .slice(0, 500)
+      .map(function(r){ return {id: r.id, question_id: r.question_id, display_name: r.display_name, choice: r.choice, created_at: r.created_at}; });
+    return Promise.resolve(rows);
+  }
+
+  function poll(task, ms){
+    var timer = null, stopped = false;
+    function run(){
+      if(stopped) return;
+      Promise.resolve().then(task).catch(function(){});
+    }
+    run();
+    timer = setInterval(run, ms || CFG.pollMs);
+    return function(){ stopped = true; clearInterval(timer); };
+  }
+
+  function clearAll(){
+    state.data = {danmaku: [], questions: [], answers: [], seq: {danmaku: 0, questions: 0, answers: 0}};
+    state.usedTeacherCodes = [];
+    try {
+      localStorage.removeItem(DATA_KEY);
+      localStorage.removeItem(CODE_KEY);
+      localStorage.removeItem(ID_KEY);
+      localStorage.removeItem("isad_classflow_roster_v1");
+    } catch(e){}
+    clearIdentity();
+  }
+
+  state.identity = loadIdentity();
+  state.data = load(DATA_KEY, state.data);
+
+  window.ClassFlowCloud = {
+    config: CFG,
+    ready: function(){ return Promise.resolve(true); },
+    getIdentity: function(){ return state.identity; },
+    setIdentity: setIdentity,
+    clearIdentity: clearIdentity,
+    setDemoCode: setDemoCode,
+    hasDemoCode: hasDemoCode,
+    checkTeacherCode: checkTeacherCode,
+    sendDanmaku: sendDanmaku,
+    fetchDanmaku: fetchDanmaku,
+    hideDanmaku: hideDanmaku,
+    publishQuestion: publishQuestion,
+    fetchQuestions: fetchQuestions,
+    withdrawQuestion: withdrawQuestion,
+    submitAnswer: submitAnswer,
+    fetchAnswers: fetchAnswers,
+    poll: poll,
+    clearAll: clearAll
+  };
+})();
