@@ -2390,17 +2390,25 @@
     if(optBox) optBox.addEventListener("input", updateChoiceAnswer);
     mb.addEventListener("click", function(e){
       var t = e.target;
-      if(t.matches && t.matches("[data-qtype]")){
-        setQuestionType(t.getAttribute("data-qtype"));
+      if(!t || !t.closest) return;
+      /* 用 closest 向上找：点到按钮里的 <small> 文案同样能切换题型 */
+      var qt = t.closest("[data-qtype]");
+      if(qt && mb.contains(qt)){
+        setQuestionType(qt.getAttribute("data-qtype"));
         return;
       }
-      if(t.matches && t.matches("[data-hide]")){
-        cloud().hideDanmaku(t.getAttribute("data-hide")).then(function(){ toast("已隐藏该弹幕"); refreshTeacherList(); }).catch(function(err){ toast(err.message, "warn"); });
+      var hd = t.closest("[data-hide]");
+      if(hd && mb.contains(hd)){
+        cloud().hideDanmaku(hd.getAttribute("data-hide")).then(function(){ toast("已隐藏该弹幕"); refreshTeacherList(); }).catch(function(err){ toast(err.message, "warn"); });
+        return;
       }
-      if(t.matches && t.matches("[data-withdraw]")){
-        cloud().withdrawQuestion(t.getAttribute("data-withdraw")).then(function(){ toast("题目已撤回"); refreshTeacherList(); }).catch(function(err){ toast(err.message, "warn"); });
+      var wd = t.closest("[data-withdraw]");
+      if(wd && mb.contains(wd)){
+        cloud().withdrawQuestion(wd.getAttribute("data-withdraw")).then(function(){ toast("题目已撤回"); refreshTeacherList(); }).catch(function(err){ toast(err.message, "warn"); });
+        return;
       }
-      if(t.matches && t.matches("[data-stats]")) showStats(t.getAttribute("data-stats"));
+      var st = t.closest("[data-stats]");
+      if(st && mb.contains(st)) showStats(st.getAttribute("data-stats"));
     });
   }
   function showStats(qid){

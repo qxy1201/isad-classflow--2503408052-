@@ -11,7 +11,7 @@ ClassFlow 仓内一键复核（零外部依赖，不写线上云端）
   PASS  PASS: 15 | FAIL: 0
 
 [4/7] 应用首页与权限自检 · demo/verify-demo.js
-  PASS  演示页自检结果：146 通过 / 0 失败
+  PASS  演示页自检结果：147 通过 / 0 失败
 
 [5/7] 局域网端到端 · demo/verify-lan.js
   PASS  局域网端到端测试结果：203 通过 / 0 失败
