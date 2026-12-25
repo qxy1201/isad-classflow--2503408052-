@@ -236,21 +236,19 @@ function spawnSecond(port, dbFile, extraEnv){
     r = await req("GET", "/api/sync?room=ISAD-2026&sinceDm=9999&sinceQ=9999&sinceAtt=9999");
     ok("聚合同步按增量游标返回空集", r.json.danmaku.length === 0 && r.json.questions.length === 0 && r.json.attendance === null);
 
-    /* 同一姓名只允许一台设备在线 */
+    /* 姓名不与设备绑定：同一姓名换设备（电脑→手机）也能进入，不再 409 */
     r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-1"});
-    ok("学生首次进入占位成功", r.status === 200 && r.json.ok === true);
+    ok("学生首次进入成功", r.status === 200 && r.json.ok === true);
     r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-2"});
-    ok("同姓名另一设备进入被拒绝", r.status === 409 && r.json.ok === false);
+    ok("同一姓名换设备（手机）也能直接进入，不再被设备占位拒绝", r.status === 200 && r.json.ok === true);
     r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-1"});
     ok("同设备刷新重进允许", r.status === 200 && r.json.ok === true);
     r = await req("GET", "/api/sync?room=ISAD-2026&role=student&name=" + encodeURIComponent("在线同学") + "&deviceId=dev-online-2");
-    ok("心跳不能抢占他人占位", r.status === 200);
-    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-2"});
-    ok("占位仍被原设备持有", r.status === 409);
-    r = await req("POST", "/api/leave", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-1"});
-    ok("切换身份释放占位", r.json.ok === true);
-    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-2"});
-    ok("释放后另一设备可用同姓名进入", r.status === 200 && r.json.ok === true);
+    ok("多设备心跳均正常返回", r.status === 200);
+    r = await req("POST", "/api/leave", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-2"});
+    ok("切换身份释放该设备的在线记录", r.json.ok === true);
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "在线同学"}, deviceId: "dev-online-1"});
+    ok("释放后原设备仍可进入", r.status === 200 && r.json.ok === true);
 
     /* 教师发布签到/签退允许时间段（默认开启时间限制、时段不得冲突） */
     const now = new Date();

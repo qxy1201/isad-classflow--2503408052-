@@ -260,13 +260,9 @@
           ? "本节课已结束，当前不在课堂时间内，暂不能进入学生端"
           : "课堂尚未开始，当前不在课堂时间内，暂不能进入学生端"});
       }
+      /* 姓名不与设备绑定：同一姓名换设备（电脑→手机）也可直接进入，在线记录更新为最新设备 */
       var key = (trim(room) || CFG.defaultRoom) + "::" + trim(nickname);
-      var dev = getDeviceId();
-      var cur = state.presence[key];
-      if(cur && cur.deviceId !== dev && Date.now() - cur.lastSeen < 30000){
-        return Promise.resolve({ok: false, error: "姓名「" + trim(nickname) + "」已在另一台设备进入课堂，同一姓名只允许一台设备在线"});
-      }
-      state.presence[key] = {deviceId: dev, lastSeen: Date.now()};
+      state.presence[key] = {deviceId: getDeviceId(), lastSeen: Date.now()};
     }
     return Promise.resolve({ok: true});
   }

@@ -66,7 +66,8 @@ function persist(){
 function trim(v){ return String(v == null ? "" : v).trim(); }
 function sha256(str){ return crypto.createHash("sha256").update(String(str), "utf8").digest("hex"); }
 function nowIso(){ return new Date().toISOString(); }
-/* 在线占位（仅内存，不写入库）：同一课堂内同一姓名只允许一台设备进入，30 秒无心跳自动释放 */
+/* 在线记录（仅内存，不写入库）：同一姓名可在多台设备进入（如电脑换手机），30 秒无心跳自动释放；
+   不再以“姓名已被别的设备占用”拒绝进入，仅记录最新活跃设备 */
 var presence = {};
 var PRESENCE_TTL = 30000;
 function presenceKey(room, name){ return trim(room || "ISAD-2026") + "::" + trim(name); }
@@ -847,13 +848,8 @@ function handleApi(req, res, url){
               : "课堂尚未开始，当前不在课堂时间内，暂不能进入学生端"});
           return;
         }
-        var key = presenceKey(id.room, id.nickname);
-        var cur = presence[key];
-        if(cur && cur.deviceId !== dev && Date.now() - cur.lastSeen <= PRESENCE_TTL){
-          send(res, 409, {ok: false, error: "姓名「" + id.nickname + "」已在另一台设备进入课堂，同一姓名只允许一台设备在线；请对方先在「切换身份」退出，或换一个姓名"});
-          return;
-        }
-        presence[key] = {deviceId: dev, role: id.role, room: id.room, nickname: id.nickname, lastSeen: Date.now()};
+        /* 姓名不与设备绑定：同一姓名换设备（电脑→手机）也可直接进入，在线记录更新为最新设备 */
+        presence[presenceKey(id.room, id.nickname)] = {deviceId: dev, role: id.role, room: id.room, nickname: id.nickname, lastSeen: Date.now()};
       }
       send(res, 200, {ok: true});
     }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
@@ -964,15 +960,12 @@ function handleApi(req, res, url){
         danmaku: [], questions: [], dmMax: 0, attSeq: db.seq.attendance, attendance: null});
       return;
     }
-    /* 学生在线心跳：登记/续期占位（同一姓名只允许一台设备在线）；不抢占他人设备 */
+    /* 学生在线心跳：任一设备的活跃心跳都刷新在线记录（姓名不再与设备绑定） */
     if(q.get("role") === "student"){
       var hbName = trim(q.get("name") || ""), hbDev = trim(q.get("deviceId") || "");
       if(hbName && hbDev.length >= 8){
         prunePresence();
-        var hbKey = presenceKey(sRoom, hbName), hbCur = presence[hbKey];
-        if(!hbCur || hbCur.deviceId === hbDev){
-          presence[hbKey] = {deviceId: hbDev, role: "student", room: sRoom, nickname: hbName, lastSeen: Date.now()};
-        }
+        presence[presenceKey(sRoom, hbName)] = {deviceId: hbDev, role: "student", room: sRoom, nickname: hbName, lastSeen: Date.now()};
       }
     }
     /* 教师端聚合轮询同时作为在线心跳：仅教师身份且携带有效令牌时续期 */
