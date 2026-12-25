@@ -136,10 +136,7 @@ function serveStatic(req, res, pathname){
           /05-实施成果\/demo\/mock-cloud\.js/g,
           "05-实施成果/demo/lan-cloud.js"
         );
-        out = out.replace(
-          "本地模拟云端 · 零外网写入",
-          "局域网课堂模式 · 全班共享"
-        );
+        /* 首页徽章由 lan-cloud.js 的 mode="lan" 自动识别，无需替换文案 */
         res.writeHead(200, {"Content-Type": MIME[".html"], "Cache-Control": "no-store"});
         res.end(out);
       });
@@ -162,6 +159,9 @@ function handleApi(req, res, url){
     return;
   }
   if(p === "/api/code" && req.method === "POST"){
+    var peer = req.socket.remoteAddress || "";
+    var localOnly = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+    if(!localOnly){ send(res, 403, {error: "仅教师本机可设定课堂码"}); return; }
     readBody(req).then(function(b){
       var code = trim(b.code);
       if(!code){ send(res, 400, {error: "课堂码不能为空"}); return; }

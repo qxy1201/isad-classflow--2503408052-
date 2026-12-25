@@ -2,291 +2,157 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>ClassFlow · 期末上机交付台｜瞿欣媛 2503408052</title>
-  <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClassFlow · 课堂互动｜瞿欣媛 2503408052</title>
   <link rel="stylesheet" href="05-实施成果/demo/classflow-demo.css">
 </head>
 <body>
-  <!-- 顶栏：课程身份与运行模式 -->
   <header class="sitebar">
     <div class="sitebar-in">
-      <div class="sitebar-left">
-        <span class="sitebar-mark">ISAD</span>
-        <span class="sitebar-title">期末上机成果台 <i>/</i> ClassFlow 网页端可靠性与安全增强</span>
+      <div class="brand">
+        <span class="brand-mark">CF</span>
+        <span class="brand-text">ClassFlow <small>《信息系统分析与设计》课堂互动</small></span>
       </div>
       <div class="sitebar-right">
-        <span class="mode-pill"><span class="dot"></span>本地模拟云端 · 零外网写入</span>
-        <a class="sitebar-link" href="https://github.com/qxy1201/isad-classflow--2503408052-" target="_blank" rel="noopener">仓库 ↗</a>
+        <span class="mode-badge" id="modeBadge">检测中…</span>
+        <a class="sitebar-link" href="#help">使用说明</a>
       </div>
     </div>
   </header>
 
-  <main class="page">
-
-    <!-- Hero：标题 + 行动 + 指标 -->
-    <section class="hero">
-      <div class="hero-main">
-        <div class="eyebrow"><span class="eyebrow-line"></span>《信息系统分析与设计》 · Week 14–16 全周期交付</div>
-        <h1>让课堂互动<span class="hl">看得见问题</span>，<br>也<span class="hl">守得住身份</span>。</h1>
-        <p class="hero-lead">
-          不是重做一个系统，而是给课程组的教学原型打两记扎实的补丁：<strong>A1 名单导入逐行校验</strong>与
-          <strong>A3 教师身份一次性课堂码</strong>，再用一份可追溯的入仓规范把课堂数据留下来。
-          本页直接加载交付的 <code>05-实施成果/classflow.js</code>（未改动），配本地模拟云端，
-          <strong>不触碰课程组线上生产数据</strong>。
-        </p>
-        <div class="hero-actions">
-          <button class="act primary" id="btnOpenDock" type="button">打开 ClassFlow 悬浮条 <span>→</span></button>
-          <a class="act ghost" href="#verify">查看复核命令</a>
-          <a class="act ghost" href="#modes">三种运行形态</a>
-        </div>
-        <div class="hero-meta">
-          <span>瞿欣媛 · 2503408052 · R-052</span>
-          <span>D1–D8 全齐</span>
-          <span>本地演示 / 可选局域网课堂</span>
-        </div>
-      </div>
-      <aside class="hero-stats" aria-label="交付概览">
-        <div class="stat-top">交付概览 <span>OVERVIEW</span></div>
-        <div class="stat-item">
-          <div class="stat-num">02<span>+1</span></div>
-          <div class="stat-label">A 项改进 <b>A1 + A3</b> · 方向 1 数据留存</div>
-        </div>
-        <div class="stat-item">
-          <div class="stat-num">75</div>
-          <div class="stat-label">教师授权真实名单 <b>逐条入仓</b></div>
-        </div>
-        <div class="stat-item">
-          <div class="stat-num">41<span>+42</span></div>
-          <div class="stat-label">自检与局域网端到端断言 <b>FAIL = 0</b></div>
-        </div>
-        <div class="stat-foot">12/12 · 14/14 · 15/15 原有测试全部回归通过</div>
-      </aside>
-    </section>
-
-    <!-- 主区：演示动线 + 操作台 -->
-    <div class="stage">
-      <section class="flow">
-        <div class="sec-head">
-          <div class="sec-no">01</div>
-          <div><h2>现场演示动线</h2><p>按这四步走，每一步都能当场看到改动前后差别。</p></div>
-        </div>
-
-        <ol class="timeline">
-          <li>
-            <div class="tl-n">1</div>
-            <div class="tl-body">
-              <h3>名单导入 · 看 A1 怎么抓异常</h3>
-              <p>展开右下角悬浮条 →「名单」。一键载入构造异常样例或 75 条真实名单，观察预览表的行号、红色/黄色高亮与「成功 N / 跳过 M」汇总；真实名单用来证明不误伤好人。</p>
-              <div class="tl-tags"><span>学号格式</span><span>重复检出</span><span>专业缺省</span></div>
-            </div>
-          </li>
-          <li>
-            <div class="tl-n">2</div>
-            <div class="tl-body">
-              <h3>设定课堂码 · 看 A3 怎么验身份</h3>
-              <p>先在右侧操作台随口设一个现场临时课堂码（只存哈希、明文不入库），再用「互动 → 教师」输码进入；再输一次会被拒，证明一次性消费。错码同样进不去。</p>
-              <div class="tl-tags"><span>SHA-256</span><span>一次性</span><span>无明文入库</span></div>
-            </div>
-          </li>
-          <li>
-            <div class="tl-n">3</div>
-            <div class="tl-body">
-              <h3>互动闭环 · 弹幕、发题、作答</h3>
-              <p>学生端发弹幕，教师端隐藏；教师发单选题，学生端只能看到题干与选项（答案列被隔离），作答后教师看统计，最后撤回题目。</p>
-              <div class="tl-tags"><span>2 秒轮询</span><span>答案列隔离</span><span>统计</span></div>
-            </div>
-          </li>
-          <li>
-            <div class="tl-n">4</div>
-            <div class="tl-body">
-              <h3>证据链 · 从需求追到测试</h3>
-              <p>八份文档 D1–D8、RTM 追踪矩阵、测试脚本与真实执行输出全在仓库；下方命令可当场逐条复核。</p>
-              <div class="tl-tags"><span>RTM</span><span>可复现</span><span>commit 留痕</span></div>
-            </div>
-          </li>
-        </ol>
-      </section>
-
-      <aside class="console">
-        <div class="sec-head compact">
-          <div class="sec-no">02</div>
-          <div><h2>演示操作台</h2><p>一键载入样例与设定课堂码</p></div>
-        </div>
-
-        <div class="console-card">
-          <div class="cc-label">名单样例</div>
-          <p class="cc-hint">载入后由页面自身流程触发 A1 校验预览</p>
-          <div class="btnstack">
-            <button class="act primary full" id="btnAnomaly" type="button">载入 A1 异常样例</button>
-            <button class="act outline full" id="btnReal" type="button">载入 75 条授权真实名单</button>
-          </div>
-        </div>
-
-        <div class="console-card">
-          <div class="cc-label">教师课堂码（A3）</div>
-          <p class="cc-hint">现场随口设定，仅保存哈希，用完即作废</p>
-          <input class="codebox" id="demoCode" type="password" placeholder="输入现场临时课堂码…" autocomplete="off">
-          <div class="btnstack">
-            <button class="act outline full" id="btnSetCode" type="button">设定课堂码</button>
-          </div>
-        </div>
-
-        <div class="console-card">
-          <div class="cc-label">状态反馈</div>
-          <div class="statusline" id="demoStatus">准备就绪。点击上方「打开 ClassFlow 悬浮条」开始。</div>
-          <button class="act text-btn" id="btnReset" type="button">重置本页演示数据</button>
-        </div>
-
-        <div class="console-note">全部演示数据只留在当前浏览器，不写课程组线上云端。</div>
-      </aside>
+  <main class="app-wrap">
+    <div class="app-intro">
+      <h1>进入课堂</h1>
+      <p>请选择身份。教师端负责导入名单、发布题目与管理弹幕；学生端只需发弹幕与作答，无需导入名单。</p>
     </div>
 
-    <!-- 方案亮点 -->
-    <section class="highlights">
-      <div class="sec-head">
-        <div class="sec-no">03</div>
-        <div><h2>我们到底改了什么</h2><p>三项设计落点在需求、设计、实施、测试中前后呼应。</p></div>
-      </div>
-      <div class="hcols">
-        <article class="hcard c-a1">
-          <div class="hcard-tag">A1 · 可靠性</div>
-          <h3>名单导入逐行校验</h3>
-          <p>粘贴名单后先检查再入库：8–12 位学号、同批重复、专业缺省分别标红/标黄并标出源文件行号，导入时跳过致命行，给出「成功 N / 跳过 M」。</p>
-          <div class="hcard-foot">FR-01~FR-04 → TC-A-001</div>
-        </article>
-        <article class="hcard c-a3">
-          <div class="hcard-tag">A3 · 安全</div>
-          <h3>教师身份一次性课堂码</h3>
-          <p>移除源码明文口令，改存 SHA-256 哈希（Web Crypto 不可用时降级 FNV-1a）；线下发码、用后作废。并如实标注：前端安全边界只抬高门槛，非绝对鉴权。</p>
-          <div class="hcard-foot">FR-11 / TB-1 → TC-S-001~004</div>
-        </article>
-        <article class="hcard c-d1">
-          <div class="hcard-tag">方向 1 · 数据留存</div>
-          <h3>过程化数据入仓规范</h3>
-          <p>按天存 JSON，明确路径、六字段口径、提交频率、SHA 冲突处理与隐私边界；附教师授权 75 条真实名单示例，答卷用昵称、课堂码明文不入库。</p>
-          <div class="hcard-foot">FR-11 → TC-D-001 · data/2026-12-18/</div>
-        </article>
-      </div>
-    </section>
-
-    <!-- 运行形态对比 -->
-    <section class="modes" id="modes">
-      <div class="sec-head">
-        <div class="sec-no">04</div>
-        <div><h2>三种运行形态，一套代码</h2><p>回应老师提到的「局域网参考」：不推倒重来，而是让同一份 classflow.js 适配不同部署。</p></div>
-      </div>
-      <div class="mode-table">
-        <div class="mt-row mt-head"><div>形态</div><div>怎么跑</div><div>数据在哪</div><div>适用</div></div>
-        <div class="mt-row"><div><b>本地演示</b><span class="cur">当前</span></div><div>双击本页或 GitHub Pages</div><div>当前浏览器 localStorage</div><div>交作业、判卷复核、单机演示</div></div>
-        <div class="mt-row"><div><b>局域网课堂</b><span class="opt">可选</span></div><div>教师机双击 <code>ClassFlow.cmd</code>，全班访问 <code>http://&lt;IP&gt;:8080/index.html</code></div><div>教师机 <code>server/lan-db.json</code></div><div>同 Wi-Fi 全班实时共享</div></div>
-        <div class="mt-row"><div><b>云端原版</b><span class="orig">基线</span></div><div>教材站点 + 课堂号 + 2 秒轮询</div><div>课程组云端三表</div><div>不挑网络；交付未写线上生产数据</div></div>
-      </div>
-      <p class="mode-foot">局域网模式仅注入替换云端适配层，页面与 A1/A3 完全沿用；启动步骤、安全边界与参考方案差异见 <code>server/README.md</code>，设计论证见 D3 §4.3。</p>
-    </section>
-
-    <!-- 复核 -->
-    <section class="verify" id="verify">
-      <div class="sec-head">
-        <div class="sec-no">05</div>
-        <div><h2>交付与复核</h2><p>把仓库拉下来，几条命令就能自己验一遍。</p></div>
-      </div>
-      <div class="verify-grid">
-        <div class="vbox">
-          <div class="vbox-title">一键克隆与自检</div>
-<pre class="cmd">git clone https://github.com/qxy1201/isad-classflow--2503408052-.git
-cd isad-classflow--2503408052-
-
-node --check 05-实施成果/classflow.js
-node 05-实施成果/tests/run-tests.js          # 12/12
-node 05-实施成果/tests/real-roster-test.js   # 15/15
-node 05-实施成果/demo/verify-demo.js         # 41/41
-node 05-实施成果/demo/verify-lan.js          # 42/42</pre>
+    <div class="role-grid">
+      <section class="role-card teacher" aria-labelledby="teacherTitle">
+        <div class="role-head">
+          <span class="role-icon">教</span>
+          <div>
+            <h2 id="teacherTitle">教师端</h2>
+            <p>名单导入 · 发题 · 弹幕管理 · 答题统计</p>
+          </div>
         </div>
-        <div class="vbox">
-          <div class="vbox-title">交付物索引</div>
-          <ul class="doclist">
-            <li><a href="01-规划与可行性.md">01 规划与可行性</a><span>D1</span></li>
-            <li><a href="02-需求分析.md">02 需求分析 · FR/NFR/RTM</a><span>D2</span></li>
-            <li><a href="03-总体设计.md">03 总体设计 · 架构与部署对比</a><span>D3</span></li>
-            <li><a href="04-详细设计.md">04 详细设计 · ER/DDL/时序</a><span>D4</span></li>
-            <li><a href="05-实施成果/">05 实施成果 · 源码与测试</a><span>D5</span></li>
-            <li><a href="06-测试报告.md">06 测试报告 · 17 用例</a><span>D6</span></li>
-            <li><a href="07-部署交付.md">07 部署交付 · 现场与 Issue</a><span>D7</span></li>
-            <li><a href="08-AI交互过程证明.md">08 AI 交互过程证明</a><span>D8</span></li>
-            <li><a href="CHANGELOG.md">CHANGELOG · 版本演进</a><span>LOG</span></li>
-            <li><a href="server/README.md">局域网课堂模式说明</a><span>LAN</span></li>
-          </ul>
-        </div>
-      </div>
-      <p class="verify-note">课堂现场演示与验证记录、课程仓库 Issue 提交由本人于课堂当场完成后据实填写（见 <code>07-部署交付.md</code> §1.4），不由 AI 代填。</p>
-    </section>
+        <form id="teacherForm" class="role-form">
+          <label>课堂号<input id="tRoom" type="text" maxlength="24" value="ISAD-2026" required></label>
+          <label>教师姓名<input id="tName" type="text" maxlength="40" placeholder="例如：张老师" required></label>
+          <label id="codeLabel"><span id="codeLabelText">设定本次课堂码</span><input id="tCode" type="password" autocomplete="off" placeholder="首次使用请设定，仅存哈希、明文不入库" required></label>
+          <p class="role-hint" id="codeHint">课堂码由教师线下告知学生，同一码本会话仅可使用一次；名单导入仅限通过验证的教师端。</p>
+          <button class="role-btn" id="tSubmit" type="submit">设定课堂码并进入教师端</button>
+          <button class="role-link" id="btnResetCode" type="button" hidden>重设课堂码（仅教师本机可用）</button>
+        </form>
+      </section>
 
-    <footer class="footer">
-      <span>R-052 · 瞿欣媛 · 2503408052</span>
-      <span class="sep">·</span>
-      <span>本地模拟云端仅用于课堂演示，不写线上生产数据</span>
-    </footer>
+      <section class="role-card student" aria-labelledby="studentTitle">
+        <div class="role-head">
+          <span class="role-icon">学</span>
+          <div>
+            <h2 id="studentTitle">学生端</h2>
+            <p>发弹幕 · 查看题目 · 作答</p>
+          </div>
+        </div>
+        <form id="studentForm" class="role-form">
+          <label>课堂号<input id="sRoom" type="text" maxlength="24" value="ISAD-2026" required></label>
+          <label>昵称<input id="sName" type="text" maxlength="40" placeholder="例如：张三" required></label>
+          <p class="role-hint">输入课堂号与昵称即可进入，无需课堂码，也没有名单导入功能。弹幕与题目每 2 秒自动同步，无需刷新页面。</p>
+          <button class="role-btn" type="submit">进入课堂</button>
+        </form>
+      </section>
+    </div>
+
+    <section class="help-strip" id="help">
+      <h3>如何投入课堂使用</h3>
+      <div class="help-grid" id="helpGrid">
+        <div><b>① 教师机启动服务</b><span>在教师机仓库根目录运行 <code>ClassFlow.cmd</code>（或 <code>npm start</code>），终端会打印同 Wi-Fi 访问地址。</span></div>
+        <div><b>② 教师端设码并导入名单</b><span>教师本机打开首页，设定课堂码后进入教师端，点「导入名单」粘贴或选择名单文件；A1 逐行校验后确认导入。</span></div>
+        <div><b>③ 学生扫码/输网址进入</b><span>全班连同一 Wi-Fi，访问 <code>http://&lt;教师机IP&gt;:8080/index.html</code>，选学生端填课堂号与昵称即可互动。</span></div>
+      </div>
+      <p class="help-foot" id="runStatus">当前为单机模式：双击本页也可单人体验，但数据只留在浏览器本机；多人上课请按上面第 ① 步启动服务。</p>
+      <details class="doc-links">
+        <summary>课程作业材料（D1–D8 与复核入口）</summary>
+        <p>自建仓库 <a href="https://github.com/qxy1201/isad-classflow--2503408052-" target="_blank" rel="noopener noreferrer">qxy1201/isad-classflow--2503408052-</a> ·
+        <a href="01-规划与可行性.md">D1 规划</a> · <a href="02-需求分析.md">D2 需求</a> · <a href="03-总体设计.md">D3 总体设计</a> ·
+        <a href="04-详细设计.md">D4 详细设计</a> · <a href="06-测试报告.md">D6 测试</a> · <a href="07-部署交付.md">D7 部署交付</a> ·
+        <a href="08-AI交互过程证明.md">D8 交互证明</a> · <a href="server/README.md">局域网服务说明</a></p>
+      </details>
+    </section>
   </main>
 
-  <script src="05-实施成果/demo/roster-sample.js"></script>
+  <footer class="footer">ClassFlow · 信息系统分析与设计期末上机 · 瞿欣媛 2503408052</footer>
+
   <script src="05-实施成果/demo/mock-cloud.js"></script>
   <script src="05-实施成果/classflow.js"></script>
   <script>
   (function(){
-    "use strict";
-    var status = document.getElementById("demoStatus");
-    function say(msg){ if(status) status.textContent = msg; }
+    var C = window.ClassFlowCloud;
+    var CF = window.ClassFlow;
+    var badge = document.getElementById("modeBadge");
+    var codeLabel = document.getElementById("codeLabelText");
+    var codeInput = document.getElementById("tCode");
+    var codeHint = document.getElementById("codeHint");
+    var tSubmit = document.getElementById("tSubmit");
+    var btnReset = document.getElementById("btnResetCode");
+    var runStatus = document.getElementById("runStatus");
+    var isLan = !!(C && C.mode === "lan");
+    var hasCode = false;
 
-    function openDock(){
-      var toggle = document.getElementById("cfToggle");
-      var tools = document.getElementById("cfTools");
-      if(toggle && tools && tools.hidden) toggle.click();
-      return !!document.getElementById("cfTools");
+    badge.textContent = isLan ? "局域网课堂" : "单机模式";
+    badge.className = "mode-badge " + (isLan ? "lan" : "local");
+    if(isLan){
+      runStatus.innerHTML = "当前为局域网共享模式：全班数据汇聚到教师机，名单与课堂码由教师端管理；学生端仅发弹幕与作答。";
     }
-    document.getElementById("btnOpenDock").addEventListener("click", function(){
-      openDock();
-      say("悬浮条已展开，请点「名单」或「互动」开始演示。");
+
+    function setCodeState(yes){
+      hasCode = !!yes;
+      codeLabel.textContent = hasCode ? "教师一次性课堂码" : "设定本次课堂码";
+      codeInput.placeholder = hasCode ? "输入已设定的课堂码，本会话仅用一次" : "首次使用请设定，仅存哈希、明文不入库";
+      codeHint.textContent = hasCode
+        ? "课堂码已设定且仅保存哈希；请在教师机输入该码验证进入，或点击下方按钮重设。"
+        : "课堂码由教师线下告知学生，同一码本会话仅可使用一次；名单导入仅限通过验证的教师端。";
+      tSubmit.textContent = hasCode ? "验证并进入教师端" : "设定课堂码并进入教师端";
+      btnReset.hidden = !hasCode;
+    }
+    Promise.resolve(C && C.hasDemoCode ? C.hasDemoCode() : false)
+      .then(setCodeState).catch(function(){ setCodeState(false); });
+
+    function fail(msg){ alert(msg); }
+
+    document.getElementById("teacherForm").addEventListener("submit", function(e){
+      e.preventDefault();
+      var room = document.getElementById("tRoom").value.trim() || "ISAD-2026";
+      var name = document.getElementById("tName").value.trim();
+      var code = codeInput.value.trim();
+      if(!name){ fail("请填写教师姓名"); return; }
+      if(!code){ fail("请填写课堂码"); return; }
+      var flow = hasCode ? Promise.resolve(true)
+        : C.setDemoCode(code).then(function(ok){ hasCode = true; return ok; });
+      flow.then(function(ok){
+        if(!ok) throw new Error("课堂码设定失败，请重试");
+        return CF.unlockTeacher(code);
+      }).then(function(ok){
+        if(!ok) throw new Error("课堂码错误或本会话已使用，请重新设定");
+        return CF.enterAs("teacher", room, name);
+      }).catch(function(err){ fail(err.message || "进入教师端失败"); });
     });
 
-    function ensureImportOpen(){
-      if(document.getElementById("cfInput")) return true;
-      var b = document.querySelector('#cfModal [data-cf-modal="import"]');
-      if(b){ b.click(); return !!document.getElementById("cfInput"); }
-      var dockBtn = document.querySelector('#cfDock [data-cf="roster"]');
-      if(dockBtn){
-        openDock();
-        dockBtn.click();
-      }
-      return !!document.getElementById("cfInput");
-    }
-    function loadSample(which, label){
-      if(!ensureImportOpen()){ say("请先展开右下角 ClassFlow 悬浮条。"); return; }
-      var input = document.getElementById("cfInput");
-      input.value = window.DEMO_SAMPLES[which];
-      var parse = document.getElementById("cfParse");
-      if(parse) parse.click();
-      say("已载入" + label + "，预览表已按 A1 规则校验并高亮问题行。");
-    }
-    document.getElementById("btnAnomaly").addEventListener("click", function(){
-      loadSample("anomaly", "构造异常样例");
+    btnReset.addEventListener("click", function(){
+      var code = codeInput.value.trim();
+      if(!code){ fail("请填写新的课堂码"); return; }
+      C.setDemoCode(code).then(function(ok){
+        if(!ok){ fail("仅教师本机可重设课堂码"); return; }
+        setCodeState(true);
+        alert("课堂码已重设，现在可用该码验证进入教师端。");
+      }).catch(function(){ fail("仅教师本机可重设课堂码"); });
     });
-    document.getElementById("btnReal").addEventListener("click", function(){
-      loadSample("real", "教师授权真实名单 75 条");
-    });
-    document.getElementById("btnSetCode").addEventListener("click", function(){
-      var el = document.getElementById("demoCode");
-      var raw = el.value;
-      if(!raw.trim()){ say("请先输入一个现场临时课堂码。"); return; }
-      window.ClassFlowCloud.setDemoCode(raw).then(function(ok){
-        el.value = "";
-        say(ok ? "课堂码已设定：仅保存哈希，明文已弃用；进入教师角色时输入同一个码即可（一次性）。" : "设定失败。");
-      });
-    });
-    document.getElementById("btnReset").addEventListener("click", function(){
-      if(!confirm("确定清空本页演示名单、互动数据与课堂码吗？")) return;
-      window.ClassFlowCloud.clearAll();
-      location.reload();
+
+    document.getElementById("studentForm").addEventListener("submit", function(e){
+      e.preventDefault();
+      var room = document.getElementById("sRoom").value.trim() || "ISAD-2026";
+      var name = document.getElementById("sName").value.trim();
+      if(!name){ fail("请填写昵称"); return; }
+      CF.enterAs("student", room, name).catch(function(err){ fail(err.message || "进入学生端失败"); });
     });
   })();
   </script>

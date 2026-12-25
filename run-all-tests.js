@@ -66,7 +66,7 @@ group("[1/6] 全量 JS 语法检查（node --check）", function(){
 const suites = [
   ["[2/6] A1/A3 自动化验收 · tests/run-tests.js", "05-实施成果/tests/run-tests.js"],
   ["[3/6] 真实名单导入验收 · tests/real-roster-test.js", "05-实施成果/tests/real-roster-test.js"],
-  ["[4/6] 演示页自检 · demo/verify-demo.js", "05-实施成果/demo/verify-demo.js"],
+  ["[4/6] 应用首页与权限自检 · demo/verify-demo.js", "05-实施成果/demo/verify-demo.js"],
   ["[5/6] 局域网端到端 · demo/verify-lan.js", "05-实施成果/demo/verify-lan.js"]
 ];
 for (const [title, script] of suites) {

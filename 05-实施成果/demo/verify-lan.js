@@ -66,7 +66,7 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     ok("首页 HTTP 200", home.status === 200);
     ok("首页注入 lan-cloud.js", home.text.indexOf("05-实施成果/demo/lan-cloud.js") > -1);
     ok("首页不再加载 mock-cloud.js", home.text.indexOf('src="05-实施成果/demo/mock-cloud.js"') === -1);
-    ok("角标切换为局域网课堂模式", home.text.indexOf("局域网课堂模式 · 全班共享") > -1);
+    ok("首页按云端模式自动识别局域网课堂", home.text.indexOf('id="modeBadge"') > -1 && home.text.indexOf('C.mode === "lan"') > -1);
 
     const core = await req("GET", encodeURI("/05-实施成果/classflow.js"));
     ok("核心脚本可访问", core.status === 200 && core.text.indexOf("ClassFlow") > -1);

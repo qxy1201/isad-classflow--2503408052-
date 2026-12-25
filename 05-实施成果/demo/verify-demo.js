@@ -32,10 +32,13 @@ files.forEach(function(f){
 });
 
 const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
-["05-实施成果/demo/classflow-demo.css", "05-实施成果/demo/roster-sample.js",
+["05-实施成果/demo/classflow-demo.css",
  "05-实施成果/demo/mock-cloud.js", "05-实施成果/classflow.js"].forEach(function(ref){
   ok("页面引用: " + ref, html.indexOf(ref) > -1);
 });
+ok("首页为教师/学生双入口应用", html.indexOf('id="teacherForm"') > -1 && html.indexOf('id="studentForm"') > -1);
+ok("首页不含异常样例入口", html.indexOf("btnAnomaly") === -1 && html.indexOf("异常样例") === -1);
+ok("首页不自动加载名单样例脚本", !/<script[^>]+src="[^"]*roster-sample\.js"/i.test(html));
 const scriptTags = (html.match(/<script[^>]+src="[^"]+"/g) || []).join(" ");
 ok("页面未加载真实云端脚本（避免写线上）", scriptTags.indexOf("classflow-cloud.js") === -1 && scriptTags.indexOf("workbuddy-cloud-sdk") === -1, scriptTags);
 ok("页面不含明文课堂码常量", !/teacherCode\s*[:=]\s*["'][^"']+["']/i.test(html));
@@ -94,7 +97,84 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("教师可撤回题目", (await C.fetchQuestions(0)).length === 0);
 
   const sample = fs.readFileSync(path.join(ROOT, "05-实施成果/demo/roster-sample.js"), "utf8");
-  ok("演示样例包含 75 条真实名单与异常样例", sample.indexOf("\"realCount\": 75") > -1 && sample.indexOf("20260001") > -1);
+  ok("样例仅含 75 条真实名单、无异常样例", sample.indexOf("\"realCount\": 75") > -1 && sample.indexOf("20260001") === -1 && sample.indexOf("\"anomaly\"") === -1);
+
+  const core = fs.readFileSync(path.join(ROOT, "05-实施成果/classflow.js"), "utf8");
+  ok("名单导入受教师门禁保护", core.indexOf("function isTeacher()") > -1 && core.indexOf("function requireTeacher(") > -1 && core.indexOf("if(!isTeacher()){ requireTeacher(openImport); return; }") > -1);
+  ok("学生端隐藏名单与上传入口", core.indexOf("function syncDockByRole()") > -1 && core.indexOf('["roster", "export"]') > -1);
+  ok("移除首页自动弹出名单导入", core.indexOf("SESSION_KEY") === -1);
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, "server/lan-server.js"), "utf8");
+  ok("课堂码设定仅限教师本机", serverSrc.indexOf("仅教师本机可设定课堂码") > -1);
+
+  // 运行时权限闭环：学生端不可导入名单，教师端核验课堂码后可导入
+  const nodes = {}, listeners2 = {};
+  const dockButtons = {roster:{hidden:false}, export:{hidden:false}};
+  function newEl(){
+    let _id = "";
+    const o = {
+      textContent:"", innerHTML:"", hidden:false, className:"", value:"",
+      style:{}, parentNode:{replaceChild(){}},
+      classList:{add(){}, remove(){}, toggle(){}},
+      addEventListener(){}, appendChild(){}, focus(){}, scrollIntoView(){},
+      setAttribute(){}, getAttribute(){return null;},
+      cloneNode(){ return newEl(); },
+      querySelector(sel){
+        if(this.id === "cfDock" && sel.indexOf('data-cf="roster"') > -1) return dockButtons.roster;
+        if(this.id === "cfDock" && sel.indexOf('data-cf="export"') > -1) return dockButtons.export;
+        return mk("modalPart:" + sel);
+      },
+      querySelectorAll(){ return []; }
+    };
+    Object.defineProperty(o, "id", {
+      get(){ return _id; }, set(v){ _id = v; nodes[v] = o; }, configurable:true
+    });
+    return o;
+  }
+  function mk(id){
+    if(nodes[id]) return nodes[id];
+    const o = newEl(); o.id = id; return o;
+  }
+  const doc2 = {
+    getElementById: id => (id === "cfDock" && !nodes.cfDock) ? undefined : mk(id),
+    createElement: () => newEl(),
+    addEventListener: (t, fn) => { listeners2[t] = fn; },
+    querySelector: () => null, querySelectorAll: () => [],
+    body: mk("body"), head: mk("head")
+  };
+  const box2 = {};
+  const ls2 = {
+    getItem: k => (k in box2 ? box2[k] : null),
+    setItem: (k, v) => { box2[k] = String(v); },
+    removeItem: k => { delete box2[k]; }
+  };
+  const sb2 = {
+    window: {document:doc2, localStorage:ls2, location:{pathname:"/index.html"}, addEventListener(){}, setTimeout, clearTimeout, setInterval, clearInterval},
+    document: doc2, localStorage: ls2, console,
+    TextEncoder, Uint8Array, Promise, Math, Date, JSON, String, Number, parseInt, isNaN,
+    encodeURIComponent, decodeURIComponent, btoa, unescape,
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    fetch: () => Promise.reject(new Error("offline")),
+    crypto: require("crypto").webcrypto
+  };
+  sb2.window.crypto = sb2.crypto;
+  sb2.window.window = sb2.window;
+  sb2.globalThis = sb2;
+  vm.createContext(sb2);
+  vm.runInContext(mockSrc, sb2, {filename:"mock-cloud.js"});
+  vm.runInContext(core, sb2, {filename:"classflow.js"});
+  if(listeners2.DOMContentLoaded) listeners2.DOMContentLoaded();
+  const CF2 = sb2.window.ClassFlow, C2 = sb2.window.ClassFlowCloud;
+  ok("初始状态非教师端", CF2.isTeacher() === false);
+  ok("启动不自动弹出名单导入", mk("modalPart:.cf-modal-title").textContent !== "导入选课名单");
+  ok("学生端悬浮条隐藏名单与上传入口", dockButtons.roster.hidden === true && dockButtons.export.hidden === true);
+  CF2.openImport();
+  ok("学生端调用导入被课堂码门禁拦截", mk("modalPart:.cf-modal-title").textContent === "教师身份验证");
+  await C2.setDemoCode("guard-code-2026");
+  ok("教师课堂码核验通过", (await CF2.unlockTeacher("guard-code-2026")) === true && CF2.isTeacher() === true);
+  ok("核验后悬浮条显示名单入口", dockButtons.roster.hidden === false);
+  CF2.openImport();
+  ok("教师端可打开名单导入", mk("modalPart:.cf-modal-title").textContent === "导入选课名单");
 
   console.log("\n演示页自检结果：" + pass + " 通过 / " + fail + " 失败");
   process.exit(fail ? 1 : 0);

@@ -7,7 +7,6 @@
   "use strict";
 
   var STORE_KEY  = "isad_classflow_roster_v1";
-  var SESSION_KEY = "isad_classflow_prompted_v1";
   var ROSTER_URL = "../%E9%80%89%E8%AF%BE%E5%90%8D%E5%8D%95.json";
   var REPO_FILE = "选课名单.json";
   var XLSX_LIB = "../vendor/xlsx.full.min.js";
@@ -35,6 +34,8 @@
     rosterView: {filter:"全部", keyword:""},
     xlsxPromise: null,
     githubToken: "",
+    teacherUnlocked: false,
+    gatePass: null,
     live: {dmStop:null, qStop:null, lastDm:0, lastQ:0, currentQ:0, dmList:[]}
   };
 
@@ -510,26 +511,19 @@
       dock.classList.toggle("open", open);
       this.setAttribute("aria-expanded", String(open));
       this.setAttribute("aria-label", (open ? "收起" : "展开") + " ClassFlow 课堂工具");
-      if(open && !hasRoster() && isHomepage()){
-        var prompted = false;
-        try { prompted = sessionStorage.getItem(SESSION_KEY) === "1"; } catch(e){}
-        if(!prompted){
-          try { sessionStorage.setItem(SESSION_KEY, "1"); } catch(e){}
-          openImport();
-        }
-      }
     });
 
     dock.addEventListener("click", function(e){
       var btn = e.target.closest ? e.target.closest(".cf-tool") : null;
       if(!btn) return;
       var action = btn.getAttribute("data-cf");
-      if(action === "roster"){ hasRoster() ? openRoster() : openImport(); }
+      if(action === "roster"){ requireTeacher(function(){ hasRoster() ? openRoster() : openImport(); }); }
       else if(action === "live") openLiveEntry();
       else if(action === "danmaku") toggleDanmaku(btn);
       else if(action === "practice") openPractice();
-      else if(action === "export") openUploadModal();
+      else if(action === "export"){ requireTeacher(openUploadModal); }
     });
+    syncDockByRole();
   }
 
   /* ---------------- 弹窗 ---------------- */
@@ -571,7 +565,16 @@
     function handle(e){
       var b = e.target.closest ? e.target.closest("[data-cf-modal]") : null;
       if(!b) return;
-      var a = b.getAttribute("data-cf-modal");
+      dispatch(b.getAttribute("data-cf-modal"));
+    }
+    var TEACHER_ACTIONS = ["roster","import","save","doUpload","localSave","download","rebind","reload","clear"];
+    function dispatch(a){
+      if(!a) return;
+      if(a === "gatePass"){ verifyGate(); return; }
+      if(TEACHER_ACTIONS.indexOf(a) > -1 && !isTeacher()){
+        requireTeacher(function(){ dispatch(a); });
+        return;
+      }
       if(a === "close") closeModal();
       else if(a === "liveEnter") enterLive();
       else if(a === "liveSwitch"){ cloud().clearIdentity(); stopLiveSync(); closeModal(); openLiveEntry(); }
@@ -642,8 +645,9 @@
     state.lastFocus = null;
   }
 
-  /* ---------------- 导入名单 ---------------- */
+  /* ---------------- 导入名单（仅教师端） ---------------- */
   function openImport(){
+    if(!isTeacher()){ requireTeacher(openImport); return; }
     var body =
       '<p class="cf-sub">支持 Excel 复制粘贴（制表符分隔）、<b>.xls / .xlsx</b> 工作簿、CSV / TSV / TXT / JSON 文件；首行可以是表头。导入后生成 <code>选课名单.json</code>。</p>' +
       '<label class="cf-field"><span>粘贴名单</span><textarea id="cfInput" rows="8" spellcheck="false" placeholder="序号,学号,姓名,专业&#10;1,2503408001,张三,信息资源管理&#10;2,2503408002,李四,图书馆学"></textarea></label>' +
@@ -866,6 +870,7 @@
     });
   }
   function openRoster(){
+    if(!isTeacher()){ requireTeacher(openRoster); return; }
     state.rosterView = {filter:"全部", keyword:""};
     var body =
       '<div id="cfStats">' + statsHtml() + "</div>" +
@@ -927,6 +932,67 @@
   /* ---------------- 云端师生互动 ---------------- */
   function hasCloud(){ return !!cloud(); }
   function liveIdentity(){ return hasCloud() ? cloud().getIdentity() : null; }
+  function isTeacher(){
+    if(state.teacherUnlocked) return true;
+    var id = liveIdentity();
+    return !!(id && id.role === "teacher");
+  }
+  function syncDockByRole(){
+    var dock = byId("cfDock");
+    if(!dock) return;
+    var allow = isTeacher();
+    ["roster", "export"].forEach(function(a){
+      var b = dock.querySelector('[data-cf="' + a + '"]');
+      if(b) b.hidden = !allow;
+    });
+  }
+  function requireTeacher(onPass){
+    if(isTeacher()){ onPass(); return; }
+    openTeacherGate(onPass);
+  }
+  function openTeacherGate(onPass){
+    if(!hasCloud()){ toast("互动模块未加载", "warn"); return; }
+    var body =
+      '<p class="cf-sub">名单导入与课堂管理仅限教师端。请输入教师一次性课堂码完成身份核验（仅存哈希、明文不入库）。</p>' +
+      '<label class="cf-field"><span>一次性课堂码</span><input id="cfGateCode" type="password" autocomplete="off" placeholder="由教师线下发放，本会话仅用一次"></label>' +
+      '<p class="cf-sub">安全边界：前端校验抬高风险门槛，不构成服务端身份鉴权；局域网模式下由教师机校验。</p>';
+    var foot =
+      '<button type="button" class="cf-btn ghost" data-cf-modal="close">取消</button>' +
+      '<button type="button" class="cf-btn" data-cf-modal="gatePass">验证并进入教师端</button>';
+    state.gatePass = onPass || null;
+    openModal("教师身份验证", body, foot);
+  }
+  function verifyGate(){
+    var input = byId("cfGateCode");
+    var code = input ? input.value : "";
+    if(!hasCloud()){ toast("互动模块未加载", "warn"); return; }
+    cloud().checkTeacherCode(code).then(function(ok){
+      if(!ok){ toast("课堂码错误或本会话已使用", "warn"); return; }
+      state.teacherUnlocked = true;
+      syncDockByRole();
+      var cb = state.gatePass; state.gatePass = null;
+      closeModal();
+      toast("教师身份已核验，可进行名单导入与课堂管理");
+      if(cb) cb();
+    }).catch(function(err){ toast((err && err.message) || "校验失败", "warn"); });
+  }
+  function unlockTeacher(code){
+    if(!hasCloud()) return Promise.resolve(false);
+    return cloud().checkTeacherCode(code).then(function(ok){
+      if(ok){ state.teacherUnlocked = true; syncDockByRole(); }
+      return ok;
+    });
+  }
+  function enterAs(role, room, name){
+    if(!hasCloud()){ toast("互动模块未加载", "warn"); return Promise.resolve(false); }
+    return Promise.resolve(cloud().setIdentity(role, room, name)).then(function(){
+      if(role === "teacher"){ state.teacherUnlocked = true; syncDockByRole(); }
+      startLiveSync();
+      openLivePanel();
+      toast("已进入" + (role === "teacher" ? "教师端" : "学生端") + "：" + (room || cloud().config.defaultRoom));
+      return true;
+    });
+  }
 
   function openLiveEntry(){
     if(!hasCloud()){ toast("互动模块未加载", "warn"); return; }
@@ -966,6 +1032,7 @@
   }
   function enterLiveAs(role, room, name){
     cloud().setIdentity(role, room, name);
+    if(role === "teacher"){ state.teacherUnlocked = true; syncDockByRole(); }
     startLiveSync();
     openLivePanel();
     toast("已进入课堂：" + (room || cloud().config.defaultRoom));
@@ -1047,7 +1114,10 @@
       '<button type="button" class="cf-btn" data-cf-modal="livePublish">发布题目</button>' +
       '<h4 class="cf-h4">弹幕管理</h4><div id="cfLiveDmList" class="cf-live-list"><div class="cf-empty">加载中…</div></div>' +
       '<h4 class="cf-h4">已发布题目</h4><div id="cfLiveQuestionList" class="cf-live-list"><div class="cf-empty">加载中…</div></div>';
-    var foot = '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>';
+    var foot =
+      '<button type="button" class="cf-btn ghost" data-cf-modal="import">导入名单</button>' +
+      '<button type="button" class="cf-btn ghost" data-cf-modal="roster">查看名单</button>' +
+      '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>';
     openModal("课堂互动 · 教师端", body, foot);
     refreshTeacherList();
     var mb = state.modal.querySelector(".cf-modal-body");
@@ -1216,6 +1286,12 @@
     guessMapping: guessMapping,
     validateRoster: validateRoster,
     rosterJson: rosterJson,
-    getRoster: function(){ return state.roster; }
+    getRoster: function(){ return state.roster; },
+    isTeacher: isTeacher,
+    unlockTeacher: unlockTeacher,
+    openTeacherGate: requireTeacher,
+    openImport: openImport,
+    openRoster: openRoster,
+    enterAs: enterAs
   };
 })();
