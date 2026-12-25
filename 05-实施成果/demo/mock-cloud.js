@@ -63,11 +63,14 @@
   function setDemoCode(raw){
     var code = trim(raw);
     if(!code) return Promise.resolve(false);
+    var wasFirst = !hasDemoCode();
     return sha256Hex(code).then(function(hash){
       var record = hash !== null
         ? {algo: "sha256", hash: hash}
         : {algo: "fnv1a", hash: fnv1a(code)};
       save(CODE_KEY, record);
+      /* 设新课堂码开新课：清理上一节课结束后的固化报告 */
+      if(wasFirst && state.data && state.data.reports){ state.data.reports = {}; persist(); }
       return true;
     });
   }
@@ -262,25 +265,57 @@
     };
   }
   function hhmmNow(){ var d = new Date(); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+  function validHHMM(v){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || "").trim()); }
+  function toMinOfDay(t){ var p = String(t || "").split(":"); return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0); }
+  function attWindowError(w){
+    w = w || {};
+    var iS = trim(w.inStart), iE = trim(w.inEnd), oS = trim(w.outStart), oE = trim(w.outEnd);
+    if(iS && !validHHMM(iS)) return "签到开始时间格式应为 HH:MM";
+    if(iE && !validHHMM(iE)) return "签到结束时间格式应为 HH:MM";
+    if(oS && !validHHMM(oS)) return "签退开始时间格式应为 HH:MM";
+    if(oE && !validHHMM(oE)) return "签退结束时间格式应为 HH:MM";
+    if((iS && !iE) || (!iS && iE)) return "签到时段的开始与结束时间需同时填写";
+    if((oS && !oE) || (!oS && oE)) return "签退时段的开始与结束时间需同时填写";
+    if(!iS && !oS) return "请至少设置签到或签退时段";
+    if(iS && iS === iE) return "签到时段的开始时间与结束时间不能相同";
+    if(oS && oS === oE) return "签退时段的开始时间与结束时间不能相同";
+    if(iS && oS){
+      var dist = function(a, b){ return (b - a + 1440) % 1440; };
+      var im = toMinOfDay(iS);
+      var dInEnd = dist(im, toMinOfDay(iE));
+      var dOutStart = dist(im, toMinOfDay(oS));
+      var dOutDur = dist(toMinOfDay(oS), toMinOfDay(oE));
+      if(dOutStart <= dInEnd) return "签到时段与签退时段冲突：两段时间不能重叠，签退须在签到结束之后开始";
+      if(dOutStart + dOutDur >= 1440) return "签到时段与签退时段冲突：签退时段不能跨越次日签到开始时间";
+    }
+    return "";
+  }
+  /* 默认开启时间限制：只要存在已发布时段就强制校验 */
   function inWindow(action){
     var w = state.data.attWindow;
-    if(!w || !w.enabled) return {ok: true};
+    if(!w) return {ok: true};
     var s = action === "out" ? w.outStart : w.inStart;
     var e = action === "out" ? w.outEnd : w.inEnd;
-    if(!s || !e) return {ok: true};
+    if(!s || !e){
+      if(action === "in") return {ok: false, missing: true, error: "教师尚未设置签到时段，暂不能签到"};
+      return {ok: true};
+    }
     var now = hhmmNow();
     var pass = s <= e ? (now >= s && now <= e) : (now >= s || now <= e);
-    return pass ? {ok: true} : {ok: false, start: s, end: e, now: now};
+    return pass ? {ok: true} : {ok: false, start: s, end: e, now: now,
+      error: "当前不在教师开放的" + (action === "out" ? "签退" : "签到") + "时段（" + s + "–" + e + "），现在是 " + now};
   }
   function fetchAttendanceWindow(){ return Promise.resolve(state.data.attWindow || null); }
   function saveAttendanceWindow(win){
     if(win && win.clear){ state.data.attWindow = null; persist(); return Promise.resolve({ok: true, window: null}); }
     var w = {
-      enabled: win.enabled !== false,
+      enabled: true, /* 默认开启时间限制 */
       inStart: trim(win.inStart), inEnd: trim(win.inEnd),
       outStart: trim(win.outStart), outEnd: trim(win.outEnd),
       updated_at: new Date().toISOString()
     };
+    var err = attWindowError(w);
+    if(err) return Promise.reject(new Error(err));
     state.data.attWindow = w; persist();
     return Promise.resolve({ok: true, window: w});
   }
@@ -293,7 +328,7 @@
   function checkIn(nickname){
     if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签到"});
     var w = inWindow("in");
-    if(!w.ok) return Promise.resolve({ok: false, error: "当前不在教师开放的签到时段（" + w.start + "–" + w.end + "），现在是 " + w.now});
+    if(!w.ok) return Promise.resolve({ok: false, error: w.error || "当前不在教师开放的签到时段"});
     var dev = getDeviceId(), name = trim(nickname || state.identity.nickname);
     var d = state.data;
     if(!d.attendance) d.attendance = {};
@@ -316,7 +351,7 @@
   function checkOut(){
     if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签退"});
     var w = inWindow("out");
-    if(!w.ok) return Promise.resolve({ok: false, error: "当前不在教师开放的签退时段（" + w.start + "–" + w.end + "），现在是 " + w.now});
+    if(!w.ok) return Promise.resolve({ok: false, error: w.error || "当前不在教师开放的签退时段"});
     var dev = getDeviceId(), d = state.data;
     var existing = (d.attendance || {})[dev];
     if(!existing) return Promise.resolve({ok: false, error: "本设备尚未签到"});
@@ -471,8 +506,19 @@
     report.endedAt = new Date().toISOString();
     if(!state.data.reports) state.data.reports = {};
     state.data.reports[r] = {ended_at: report.endedAt, report: report};
+    /* 结束课堂：清空本节课互动数据，报告保留供课后查看 */
+    state.data.danmaku = [];
+    state.data.questions = [];
+    state.data.answers = [];
+    state.data.attendance = {};
+    state.data.deviceNames = {};
+    state.data.attendanceLog = [];
+    state.data.attWindow = null;
+    /* 刷新课堂码：作废旧码，下节课须回首页重新设定课堂码 */
+    state.usedTeacherCodes = [];
+    try { localStorage.removeItem(CODE_KEY); } catch(e){}
     persist();
-    return Promise.resolve({ok: true, ended: true, endedAt: report.endedAt, report: report});
+    return Promise.resolve({ok: true, ended: true, endedAt: report.endedAt, report: report, codeRefreshed: true});
   }
   function reopenClass(room){
     if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师端可重新开放课堂"));

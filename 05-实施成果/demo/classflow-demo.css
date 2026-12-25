@@ -295,6 +295,9 @@ body:not(.cf-live-active) .cf-danmaku{display:none}
 .cf-win-row em{font-style:normal;color:var(--ink-3)}
 .cf-win-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .cf-win-actions .cf-btn{padding:6px 10px;font-size:12px}
+.cf-win-note{margin:0;font-size:11.5px;color:var(--ink-2);line-height:1.5}
+.cf-win-err{min-height:0;font-size:11.5px;color:#c0392b;line-height:1.45}
+.cf-win-err:empty{display:none}
 .cf-win-state{font-size:11.5px;color:var(--ink-3)}
 
 /* ---- 学生个人历史 ---- */

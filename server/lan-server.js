@@ -76,15 +76,45 @@ function prunePresence(){
 /* 教师发布的签到/签退允许时间段：HH:MM（本地时间），支持跨零点（如 23:50–00:20） */
 function hhmmNow(){ var d = new Date(); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
 function validHHMM(v){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(trim(v)); }
+function toMinOfDay(t){ var p = String(t || "").split(":"); return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0); }
+/* 校验时段：格式、成对、开始≠结束、签到与签退不冲突（两段不能重叠，签退须在签到结束之后） */
+function attWindowError(w){
+  w = w || {};
+  var iS = trim(w.inStart), iE = trim(w.inEnd), oS = trim(w.outStart), oE = trim(w.outEnd);
+  if(iS && !validHHMM(iS)) return "签到开始时间格式应为 HH:MM";
+  if(iE && !validHHMM(iE)) return "签到结束时间格式应为 HH:MM";
+  if(oS && !validHHMM(oS)) return "签退开始时间格式应为 HH:MM";
+  if(oE && !validHHMM(oE)) return "签退结束时间格式应为 HH:MM";
+  if((iS && !iE) || (!iS && iE)) return "签到时段的开始与结束时间需同时填写";
+  if((oS && !oE) || (!oS && oE)) return "签退时段的开始与结束时间需同时填写";
+  if(!iS && !oS) return "请至少设置签到或签退时段";
+  if(iS && iS === iE) return "签到时段的开始时间与结束时间不能相同";
+  if(oS && oS === oE) return "签退时段的开始时间与结束时间不能相同";
+  if(iS && oS){
+    var dist = function(a, b){ return (b - a + 1440) % 1440; };
+    var im = toMinOfDay(iS);
+    var dInEnd = dist(im, toMinOfDay(iE));
+    var dOutStart = dist(im, toMinOfDay(oS));
+    var dOutDur = dist(toMinOfDay(oS), toMinOfDay(oE));
+    if(dOutStart <= dInEnd) return "签到时段与签退时段冲突：两段时间不能重叠，签退须在签到结束之后开始";
+    if(dOutStart + dOutDur >= 1440) return "签到时段与签退时段冲突：签退时段不能跨越次日签到开始时间";
+  }
+  return "";
+}
+/* 默认开启时间限制：只要教师发布了时段，就按本机时间强制校验（不再有关闭开关） */
 function inAttWindow(win, action){
-  if(!win || !win.enabled) return {ok: true, open: true};
+  if(!win) return {ok: true, open: true};
   var s = action === "out" ? win.outStart : win.inStart;
   var e = action === "out" ? win.outEnd : win.inEnd;
-  if(!s || !e) return {ok: true, open: true};
+  if(!s || !e){
+    if(action === "in") return {ok: false, open: false, missing: true, error: "教师尚未设置签到时段，暂不能签到"};
+    return {ok: true, open: true};
+  }
   var now = hhmmNow();
   var pass = s <= e ? (now >= s && now <= e) : (now >= s || now <= e);
   return pass ? {ok: true, open: true, start: s, end: e, now: now}
-    : {ok: false, open: false, start: s, end: e, now: now, action: action};
+    : {ok: false, open: false, start: s, end: e, now: now, action: action,
+       error: "当前不在教师开放的" + (action === "out" ? "签退" : "签到") + "时段（" + s + "–" + e + "），现在是 " + now};
 }
 
 function attendanceSnapshot(room){
@@ -418,7 +448,8 @@ function handleApi(req, res, url){
       if(!code){ send(res, 400, {error: "课堂码不能为空"}); return; }
       /* 首次设定：教师先打开即可设定；已有码或已有教师会话后：必须持教师会话 token 才能重设。
          不信任 remoteAddress=127.0.0.1，避免在线发布经代理转发时把远程请求误判为本机教师。 */
-      if(db.code || db.sessions.length > 0){
+      var firstCode = !db.code && !(db.sessions && db.sessions.length);
+      if(!firstCode){
         if(!validTeacherToken(b.token || b.teacherToken)){
           send(res, 403, {error: "已有教师在线，仅教师端可重设课堂码"}); return;
         }
@@ -427,6 +458,8 @@ function handleApi(req, res, url){
       db.code = {algo: "sha256", hash: sha256(code)};
       db.usedCodes = [];
       db.sessions = [];
+      /* 新课堂开始：上一节课的固化报告随新课堂码刷新而清理（结束课堂后、设新码前仍可查看） */
+      if(firstCode && db.reports) db.reports = {};
       persist();
       send(res, 200, {ok: true});
     }).catch(function(e){ send(res, 400, {error: e.message}); });
@@ -619,19 +652,13 @@ function handleApi(req, res, url){
         send(res, 200, {ok: true, window: null}); return;
       }
       var w = {
-        enabled: b.enabled !== false,
+        enabled: true, /* 默认开启时间限制，不再允许关闭 */
         inStart: trim(b.inStart), inEnd: trim(b.inEnd),
         outStart: trim(b.outStart), outEnd: trim(b.outEnd),
         updated_at: nowIso()
       };
-      var checks = [["inStart",w.inStart], ["inEnd",w.inEnd], ["outStart",w.outStart], ["outEnd",w.outEnd]];
-      for(var i = 0; i < checks.length; i++){
-        if(checks[i][1] && !validHHMM(checks[i][1])){ send(res, 400, {ok: false, error: "时间格式应为 HH:MM"}); return; }
-      }
-      if(w.enabled && ((w.inStart && !w.inEnd) || (!w.inStart && w.inEnd) || (w.outStart && !w.outEnd) || (!w.outStart && w.outEnd))){
-        send(res, 400, {ok: false, error: "开始与结束时间需成对填写"}); return;
-      }
-      if(!w.inStart && !w.outStart && !w.outEnd){ send(res, 400, {ok: false, error: "请至少设置签到或签退时段"}); return; }
+      var winErr = attWindowError(w);
+      if(winErr){ send(res, 400, {ok: false, error: winErr}); return; }
       db.attWindow = w; persist();
       send(res, 200, {ok: true, window: w});
     }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
@@ -643,7 +670,7 @@ function handleApi(req, res, url){
       if(!id || id.role !== "student"){ send(res, 403, {ok: false, error: "仅学生端可签到"}); return; }
       var win = inAttWindow(db.attWindow, "in");
       if(!win.ok){
-        send(res, 403, {ok: false, error: "当前不在教师开放的签到时段（" + win.start + "–" + win.end + "），现在是 " + win.now, window: db.attWindow});
+        send(res, 403, {ok: false, error: win.error || "当前不在教师开放的签到时段", window: db.attWindow});
         return;
       }
       var deviceId = trim(b.deviceId);
@@ -674,7 +701,7 @@ function handleApi(req, res, url){
       if(!id || id.role !== "student"){ send(res, 403, {ok: false, error: "仅学生端可签退"}); return; }
       var win = inAttWindow(db.attWindow, "out");
       if(!win.ok){
-        send(res, 403, {ok: false, error: "当前不在教师开放的签退时段（" + win.start + "–" + win.end + "），现在是 " + win.now, window: db.attWindow});
+        send(res, 403, {ok: false, error: win.error || "当前不在教师开放的签退时段", window: db.attWindow});
         return;
       }
       var deviceId = trim(b.deviceId);
@@ -753,8 +780,24 @@ function handleApi(req, res, url){
       report.endedBy = trim(b.by || "");
       if(!db.reports) db.reports = {};
       db.reports[erRoom] = {ended_at: report.endedAt, ended_by: report.endedBy, report: report};
+      /* 结束课堂：清空本节课互动数据（题目/答卷/弹幕/考勤/时段），报告保留供课后查看 */
+      db.questions = db.questions.filter(function(q){ return q.room !== erRoom; });
+      db.answers = db.answers.filter(function(a){ return a.room !== erRoom; });
+      db.danmaku = db.danmaku.filter(function(d){ return d.room !== erRoom; });
+      Object.keys(db.attendance || {}).forEach(function(k){
+        if(db.attendance[k] && db.attendance[k].room === erRoom) delete db.attendance[k];
+      });
+      db.attendanceLog = db.attendanceLog.filter(function(x){ return x.room !== erRoom; });
+      db.deviceNames = {};
+      db.attWindow = null;
+      /* 刷新课堂码：作废旧课堂码与全部教师会话，下节课须回到首页重新设定课堂码 */
+      db.code = null;
+      db.usedCodes = [];
+      db.sessions = [];
+      db.teacherDevices = [];
+      presence = {};
       persist();
-      send(res, 200, {ok: true, ended: true, endedAt: report.endedAt, report: report});
+      send(res, 200, {ok: true, ended: true, endedAt: report.endedAt, report: report, codeRefreshed: true, sessionCleared: true});
     }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
     return;
   }

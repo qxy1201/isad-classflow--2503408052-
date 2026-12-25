@@ -723,12 +723,20 @@
         if(!cloud() || typeof cloud().saveAttendanceWindow !== "function"){ toast("当前模式不支持时段设置", "warn"); return; }
         if(!isTeacher()){ requireTeacher(function(){ dispatch("saveAttWindow"); }); return; }
         var v = function(id){ var el = byId(id); return el ? el.value : ""; };
-        var chk = byId("cfWinEnabled");
-        cloud().saveAttendanceWindow({
-          enabled: !!(chk && chk.checked),
+        var payload = {
+          enabled: true, /* 默认开启时间限制：不再提供关闭开关 */
           inStart: v("cfWinInStart"), inEnd: v("cfWinInEnd"),
           outStart: v("cfWinOutStart"), outEnd: v("cfWinOutEnd")
-        }).then(function(){
+        };
+        var winErr = attWindowError(payload);
+        if(winErr){
+          var errEl = byId("cfWinErr");
+          if(errEl) errEl.textContent = winErr;
+          toast(winErr, "warn");
+          return;
+        }
+        cloud().saveAttendanceWindow(payload).then(function(r){
+          if(r && r.ok === false) throw new Error(r.error || "发布失败");
           toast("签到/签退时段已发布，非该时段学生无法签到/签退");
           fetchAndRenderAttWindow();
         }).catch(function(err){ toast((err && err.message) || "发布失败", "warn"); });
@@ -737,7 +745,7 @@
         if(!cloud() || typeof cloud().saveAttendanceWindow !== "function"){ toast("当前模式不支持时段设置", "warn"); return; }
         if(!isTeacher()){ requireTeacher(function(){ dispatch("clearAttWindow"); }); return; }
         cloud().saveAttendanceWindow({clear: true}).then(function(){
-          toast("已清除时段限制，签到/签退不限时间");
+          toast("已清除时段设置（当前暂不限时间）");
           fetchAndRenderAttWindow();
         }).catch(function(err){ toast((err && err.message) || "操作失败", "warn"); });
       }
@@ -783,9 +791,16 @@
         if(!cloud() || typeof cloud().endClass !== "function"){ toast("当前模式不支持结束课堂", "warn"); return; }
         var idE = liveIdentity();
         if(!idE || idE.role !== "teacher"){ toast("仅教师端可结束课堂", "warn"); return; }
+        if(typeof confirm === "function" && !confirm("结束课堂后将生成课堂报告、清空本节课互动数据并刷新课堂码，下节课需重新设定课堂码，确定吗？")) return;
         cloud().endClass(idE.room).then(function(){
-          toast("课堂已结束，课堂报告已生成，学生端可查看");
-          refreshReportBox();
+          toast("课堂已结束，课堂码已刷新，请设定新课堂码");
+          stopLiveSync();
+          closeModal();
+          closeLivePage();
+          if(typeof cloud().clearIdentity === "function"){ try{ cloud().clearIdentity(); }catch(e){} }
+          setTimeout(function(){
+            try { if(typeof location !== "undefined" && location.reload) location.reload(); } catch(e){}
+          }, 600);
         }).catch(function(err){ toast((err && err.message) || "结束课堂失败", "warn"); });
       }
       else if(a === "reopenClass"){
@@ -1496,27 +1511,65 @@
     if(isNaN(d.getTime())) return String(t).replace("T", " ").slice(0, 19);
     return d.toLocaleString("zh-CN", {hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit"});
   }
-  /* 教师发布签到/签退允许时间段（非该时段服务端拒绝签到/签退） */
+  /* 教师发布签到/签退允许时间段（默认开启时间限制：非该时段服务端拒绝签到/签退） */
+  function toMinOfDay(t){ var p = String(t || "").split(":"); return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0); }
+  function validTimeStr(v){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || "")); }
+  /* 校验时段：格式、成对、开始≠结束、签到与签退不冲突（重叠/互相包含/签退早于签到结束） */
+  function attWindowError(w){
+    w = w || {};
+    var iS = String(w.inStart || "").trim(), iE = String(w.inEnd || "").trim();
+    var oS = String(w.outStart || "").trim(), oE = String(w.outEnd || "").trim();
+    if(iS && !validTimeStr(iS)) return "签到开始时间格式应为 HH:MM";
+    if(iE && !validTimeStr(iE)) return "签到结束时间格式应为 HH:MM";
+    if(oS && !validTimeStr(oS)) return "签退开始时间格式应为 HH:MM";
+    if(oE && !validTimeStr(oE)) return "签退结束时间格式应为 HH:MM";
+    if((iS && !iE) || (!iS && iE)) return "签到时段的开始与结束时间需同时填写";
+    if((oS && !oE) || (!oS && oE)) return "签退时段的开始与结束时间需同时填写";
+    if(!iS && !oS) return "请至少设置签到或签退时段";
+    if(iS && iS === iE) return "签到时段的开始时间与结束时间不能相同";
+    if(oS && oS === oE) return "签退时段的开始时间与结束时间不能相同";
+    if(iS && oS){
+      var dist = function(a, b){ return (b - a + 1440) % 1440; };
+      var im = toMinOfDay(iS);
+      var dInEnd = dist(im, toMinOfDay(iE));
+      var dOutStart = dist(im, toMinOfDay(oS));
+      var dOutDur = dist(toMinOfDay(oS), toMinOfDay(oE));
+      if(dOutStart <= dInEnd) return "签到时段与签退时段冲突：两段时间不能重叠，签退须在签到结束之后开始";
+      if(dOutStart + dOutDur >= 1440) return "签到时段与签退时段冲突：签退时段不能跨越次日签到开始时间";
+    }
+    return "";
+  }
   function winStateText(w){
-    if(!w) return "当前未设置时段：签到/签退不限时间";
-    if(w.enabled === false) return "时段限制已关闭：签到/签退不限时间";
+    if(!w) return "尚未发布签到/签退时段：发布后时间限制立即生效，学生只能在时段内签到/签退";
     var parts = [];
     if(w.inStart && w.inEnd) parts.push("签到 " + w.inStart + "–" + w.inEnd);
     if(w.outStart && w.outEnd) parts.push("签退 " + w.outStart + "–" + w.outEnd);
-    return parts.length ? "当前生效：" + parts.join("；") + "（其他时间学生无法签到/签退）" : "未设置有效时段";
+    if(!parts.length) return "尚未发布有效时段：发布后学生只能在时段内签到/签退";
+    return "时间限制已开启：" + parts.join("；") + "（其他时间学生无法签到/签退）";
+  }
+  function validateAttWinInputs(){
+    var v = function(id){ var el = byId(id); return el ? el.value : ""; };
+    var err = attWindowError({inStart: v("cfWinInStart"), inEnd: v("cfWinInEnd"), outStart: v("cfWinOutStart"), outEnd: v("cfWinOutEnd")});
+    var e = byId("cfWinErr");
+    if(e) e.textContent = err || "";
+    return err;
   }
   function renderAttWindow(win){
     var box = byId("cfAttWinBox");
     if(!box) return;
     var w = win || {};
-    var enabled = w.enabled !== false && !!(w.inStart || w.outStart);
     box.innerHTML =
-      '<label class="cf-check"><input type="checkbox" id="cfWinEnabled"' + (enabled ? " checked" : "") + '> 启用时间段限制（不勾选则签到/签退不限时间）</label>' +
+      '<p class="cf-win-note">时间限制默认开启：学生只能在以下时段内签到/签退，其余时间签到会被拒绝。</p>' +
       '<div class="cf-win-row"><span>签到时段</span><input type="time" id="cfWinInStart" value="' + esc(w.inStart || "") + '" aria-label="签到开始时间"><em>至</em><input type="time" id="cfWinInEnd" value="' + esc(w.inEnd || "") + '" aria-label="签到结束时间"></div>' +
       '<div class="cf-win-row"><span>签退时段</span><input type="time" id="cfWinOutStart" value="' + esc(w.outStart || "") + '" aria-label="签退开始时间"><em>至</em><input type="time" id="cfWinOutEnd" value="' + esc(w.outEnd || "") + '" aria-label="签退结束时间"></div>' +
-      '<div class="cf-win-actions"><button type="button" class="cf-btn" data-cf-modal="saveAttWindow">发布时段</button>' +
-      '<button type="button" class="cf-btn ghost" data-cf-modal="clearAttWindow">清除限制</button>' +
+      '<div class="cf-win-err" id="cfWinErr" role="alert"></div>' +
+      '<div class="cf-win-actions"><button type="button" class="cf-btn" id="cfWinPublish" data-cf-modal="saveAttWindow">发布时段</button>' +
+      '<button type="button" class="cf-btn ghost" data-cf-modal="clearAttWindow">清除时段</button>' +
       '<span class="cf-win-state" id="cfWinState">' + esc(winStateText(win)) + "</span></div>";
+    ["cfWinInStart", "cfWinInEnd", "cfWinOutStart", "cfWinOutEnd"].forEach(function(id){
+      var el = byId(id);
+      if(el) el.addEventListener("input", validateAttWinInputs);
+    });
   }
   function fetchAndRenderAttWindow(){
     var box = byId("cfAttWinBox");
@@ -1821,7 +1874,7 @@
           '<button type="button" class="cf-btn" data-cf-modal="viewReport">查看详细报告</button>' +
           (d.ended
             ? '<button type="button" class="cf-btn ghost" data-cf-modal="reopenClass">重新开放课堂</button>'
-            : '<button type="button" class="cf-btn ghost" data-cf-modal="endClass">结束课堂并生成报告</button>') +
+            : '<button type="button" class="cf-btn ghost" data-cf-modal="endClass">结束课堂并刷新课堂码</button>') +
         '</div>';
     }).catch(function(){});
   }

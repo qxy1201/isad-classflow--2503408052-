@@ -244,7 +244,10 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
     rr.report.summary.overallAccuracy === 50 && rr.report.questions[0].accuracy === 50 &&
     rr.report.students.some(function(st){ return st.name === "演示同学" && st.accuracy === 100; }));
   const ended = await C.endClass("ISAD-2026");
-  ok("单机模式结束课堂生成报告", ended.ok === true && ended.ended === true && ended.report.summary.totalQuestions === 1);
+  ok("单机模式结束课堂生成报告", ended.ok === true && ended.ended === true && ended.report.summary.totalQuestions === 1 && ended.codeRefreshed === true);
+  ok("单机模式结束课堂后课堂码已刷新（旧码作废）", C.hasDemoCode() === false);
+  const syEnd = await C.sync({dm: 0, q: 0, att: 0});
+  ok("单机模式结束课堂后本节课互动数据已清空", syEnd.ended === true && syEnd.questions.length === 0 && syEnd.danmaku.length === 0);
   C.setIdentity("student", "ISAD-2026", "演示同学");
   rr = await C.fetchReport("ISAD-2026", "演示同学");
   ok("单机模式学生端结束可看报告投影", rr.ended === true && rr.report.me.accuracy === 100 && rr.report.questions[0].myAnswer.correct === true && rr.report.students === undefined);
@@ -252,6 +255,18 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   await C.reopenClass("ISAD-2026");
   const sy2 = await C.sync({dm: 0, q: 0, att: 0});
   ok("单机模式重新开放课堂", sy2.ended === false && typeof sy2.dmMax === "number");
+  const nw = new Date(), hm = x => ("0" + x.getHours()).slice(-2) + ":" + ("0" + x.getMinutes()).slice(-2);
+  const wc1 = new Date(nw.getTime() + 3 * 3600000), wc2 = new Date(nw.getTime() + 4 * 3600000);
+  const wo1 = new Date(nw.getTime() + 5 * 3600000), wo2 = new Date(nw.getTime() + 6 * 3600000);
+  let wErr = "";
+  try { await C.saveAttendanceWindow({inStart: "10:00", inEnd: "11:00", outStart: "10:30", outEnd: "12:00"}); } catch(e){ wErr = e.message; }
+  ok("单机模式签到与签退时段冲突被拒绝", /冲突/.test(wErr));
+  const wSaved = await C.saveAttendanceWindow({inStart: hm(wc1), inEnd: hm(wc2), outStart: hm(wo1), outEnd: hm(wo2)});
+  ok("单机模式时段默认开启时间限制", wSaved.ok === true && wSaved.window.enabled === true);
+  C.setIdentity("student", "ISAD-2026", "时段测试同学");
+  const wBlocked = await C.checkIn("时段测试同学");
+  ok("单机模式非时段内签到被拒绝", wBlocked.ok === false && /不在/.test(wBlocked.error));
+  await C.saveAttendanceWindow({clear: true});
 
   console.log("\n演示页自检结果：" + pass + " 通过 / " + fail + " 失败");
   process.exit(fail ? 1 : 0);
