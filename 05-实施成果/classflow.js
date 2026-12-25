@@ -693,7 +693,7 @@
       if(!a) return;
       if(a === "gatePass"){ verifyGate(); return; }
       if(a === "resetCode"){
-        var next = prompt("请输入新的教师课堂码（仅存哈希、一次性使用）");
+        var next = prompt("请输入新的教师课堂码（仅存哈希，可沿用原码或另设新码）");
         if(!next || !next.trim() || !cloud()) return;
         cloud().setDemoCode(next.trim()).then(function(ok){
           toast(ok ? "课堂码已重设，请用新码重新验证进入教师端" : "重设失败", ok ? "" : "warn");
@@ -791,9 +791,9 @@
         if(!cloud() || typeof cloud().endClass !== "function"){ toast("当前模式不支持结束课堂", "warn"); return; }
         var idE = liveIdentity();
         if(!idE || idE.role !== "teacher"){ toast("仅教师端可结束课堂", "warn"); return; }
-        if(typeof confirm === "function" && !confirm("结束课堂后将生成课堂报告、清空本节课互动数据并刷新课堂码，下节课需重新设定课堂码，确定吗？")) return;
+        if(typeof confirm === "function" && !confirm("结束课堂后将生成课堂报告、清空本节课互动数据并停止学生端进入与互动；课堂码保留可继续沿用，确定吗？")) return;
         cloud().endClass(idE.room).then(function(){
-          toast("课堂已结束，课堂码已刷新，请设定新课堂码");
+          toast("课堂已结束，学生端已停止互动；下次上课可继续沿用当前课堂码");
           stopLiveSync();
           closeModal();
           closeLivePage();
@@ -813,6 +813,7 @@
         }).catch(function(err){ toast((err && err.message) || "操作失败", "warn"); });
       }
       else if(a === "checkIn"){
+        if(state.live.ended){ toast("当前不在课堂时间内，暂不能签到", "warn"); return; }
         if(!cloud() || typeof cloud().checkIn !== "function"){ toast("当前模式不支持签到", "warn"); return; }
         var me = liveIdentity();
         cloud().checkIn(me && me.nickname).then(function(r){
@@ -823,6 +824,7 @@
         }).catch(function(err){ toast(err.message || "签到失败", "warn"); });
       }
       else if(a === "checkOut"){
+        if(state.live.ended){ toast("当前不在课堂时间内，暂不能签退", "warn"); return; }
         if(!cloud() || typeof cloud().checkOut !== "function"){ toast("当前模式不支持签退", "warn"); return; }
         cloud().checkOut().then(function(r){
           if(!r.ok){ toast(r.error || "签退失败", "warn"); return; }
@@ -1458,6 +1460,7 @@
     state.live.lastQ = 0;
     state.live.lastAtt = 0;
     state.live.checkedIn = false;
+    state.live.ended = false;
     state.live.lastQuestion = null;
     var C = cloud();
     var busy = false, stopped = false, timer = null, firstTick = true;
@@ -1468,6 +1471,8 @@
       if(typeof C.sync === "function"){
         /* 聚合增量：一次请求拿全弹幕/题目/考勤变化，避免教师端多次全量拉取造成卡顿 */
         task = C.sync({dm: state.live.lastDm, q: state.live.lastQ, att: state.live.lastAtt}).then(function(d){
+          /* 学生端非课堂期间（尚未开课或教师已结束课堂）：停止同步，进入只读结束态或退出残留身份 */
+          if(id.role === "student" && d && d.classActive === false){ handleStudentClassClosed(d); return; }
           state.live.lastAtt = d.attSeq || state.live.lastAtt;
           if(firstTick){
             /* 首次同步只记录游标：进入课堂前/登录页的旧弹幕不重播，只飘进入之后的新弹幕 */
@@ -1504,6 +1509,28 @@
     tick();
     timer = setInterval(tick, 2000);
     state.live.stop = function(){ stopped = true; clearInterval(timer); };
+  }
+  /* 学生端非课堂期间（课堂未开始或已结束）：停止轮询；在课堂主页面时切换为只读结束态（可看报告），
+     仅在后台残留身份（刷新后）则清除身份返回首页，需教师开课后重新进入 */
+  function handleStudentClassClosed(d){
+    stopLiveSync();
+    state.live.ended = true;
+    var inLive = !!(document.body && document.body.classList && document.body.classList.contains("cf-live-active"));
+    if(!inLive){
+      if(typeof cloud().clearIdentity === "function"){ try{ cloud().clearIdentity(); }catch(e){} }
+      return;
+    }
+    toast(d && d.ended ? "教师已结束课堂，互动已停止；可查看课堂报告" : "当前不在课堂时间内，课堂互动已停止", "warn");
+    applyStudentEndedUI(!!(d && d.ended));
+    refreshStudentReportBox();
+  }
+  function applyStudentEndedUI(ended){
+    var box = byId("cfLiveQuestion");
+    if(box) box.innerHTML = '<div class="cf-empty">' + (ended ? "本节课已结束，暂不能作答" : "当前不在课堂时间内，暂不能作答") + "</div>";
+    var dmInput = byId("cfLiveDmText");
+    if(dmInput){ dmInput.disabled = true; dmInput.placeholder = "当前不在课堂时间内，暂不能发送弹幕"; }
+    var attStatus = byId("cfAttStatus");
+    if(attStatus && ended) attStatus.textContent = "课堂已结束";
   }
   function fmtTime(t){
     if(!t) return "—";
@@ -1874,7 +1901,7 @@
           '<button type="button" class="cf-btn" data-cf-modal="viewReport">查看详细报告</button>' +
           (d.ended
             ? '<button type="button" class="cf-btn ghost" data-cf-modal="reopenClass">重新开放课堂</button>'
-            : '<button type="button" class="cf-btn ghost" data-cf-modal="endClass">结束课堂并刷新课堂码</button>') +
+            : '<button type="button" class="cf-btn ghost" data-cf-modal="endClass">结束课堂并生成报告</button>') +
         '</div>';
     }).catch(function(){});
   }
@@ -2031,7 +2058,8 @@
     renderStudentHistory();
     refreshStudentHistoryFromServer();
     state.live.currentQ = 0;
-    if(state.live.lastQuestion) showIncomingQuestion(state.live.lastQuestion);
+    if(state.live.ended){ applyStudentEndedUI(true); }
+    else if(state.live.lastQuestion) showIncomingQuestion(state.live.lastQuestion);
     var f = byId("cfLiveDmText");
     f.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); sendLive(); } });
   }
@@ -2127,6 +2155,7 @@
     Promise.all(tasks).catch(function(){});
   }
   function sendLive(){
+    if(state.live.ended){ toast("当前不在课堂时间内，暂不能发送弹幕", "warn"); return; }
     var f = byId("cfLiveDmText");
     if(!f || !f.value.trim()){ toast("请输入弹幕内容", "warn"); return; }
     var text = f.value.trim();

@@ -79,6 +79,10 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
 (async function(){
   C.clearAll();
   ok("未设定课堂码时教师校验拒绝", (await C.checkTeacherCode("any-code")) === false);
+  {
+    const pre = await C.enterRoom("student", "ISAD-2026", "课前同学");
+    ok("单机模式非课堂期间（教师未验证开课）学生无法进入", pre.ok === false && /不在课堂时间/.test(pre.error));
+  }
 
   const DEMO_CODE = "verify-demo-code-2026";
   await C.setDemoCode(DEMO_CODE);
@@ -86,6 +90,10 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("正确课堂码通过", (await C.checkTeacherCode(DEMO_CODE)) === true);
   ok("同一课堂码第二次被拒（一次性）", (await C.checkTeacherCode(DEMO_CODE)) === false);
   ok("错误课堂码被拒", (await C.checkTeacherCode("wrong-code")) === false);
+  {
+    const after = await C.enterRoom("student", "ISAD-2026", "课前同学");
+    ok("单机模式教师验证课堂码开课后学生可进入", after.ok === true);
+  }
 
   C.setIdentity("student", "ISAD-2026", "演示同学");
   await C.sendDanmaku("测试弹幕");
@@ -204,6 +212,8 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("弹幕仅进入课堂主页面后显示、登录页不显示", core.indexOf('body.classList.add("cf-live-active")') > -1 && core.indexOf("ensureDanmakuLayer()") > -1 && core.indexOf("firstTick") > -1 && css.indexOf("body:not(.cf-live-active) .cf-danmaku") > -1);
   ok("课堂报告界面与接口齐备（教师端详细/学生端投影）", core.indexOf("function renderTeacherReport(") > -1 && core.indexOf("function renderStudentReport(") > -1 && core.indexOf("function openReportModal(") > -1 && core.indexOf("endClass") > -1 && core.indexOf("每题正确率") > -1 && css.indexOf(".cf-rpt-table") > -1);
   ok("学生每条弹幕颜色不同（按消息 id 轮换六色）", core.indexOf("function dmColorFor(") > -1 && core.indexOf("shoot(r.content, r.nickname, r.id)") > -1 && core.indexOf("shoot(text, me && me.nickname, dmId)") > -1);
+  ok("学生端非课堂期间停止互动（结束/未开课提示并禁用输入）", core.indexOf("function handleStudentClassClosed(") > -1 && core.indexOf("function applyStudentEndedUI(") > -1 && core.indexOf("d.classActive === false") > -1 && html.indexOf("非课堂期间无法进入") > -1);
+  ok("首页说明课堂码可沿用", html.indexOf("原课堂码仍可沿用") > -1 && html.indexOf("课堂码可继续沿用") > -1);
 
   await C2.setIdentity("student", "ISAD-2026", "签到同学");
   const dev = C2.getDeviceId();
@@ -244,17 +254,38 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
     rr.report.summary.overallAccuracy === 50 && rr.report.questions[0].accuracy === 50 &&
     rr.report.students.some(function(st){ return st.name === "演示同学" && st.accuracy === 100; }));
   const ended = await C.endClass("ISAD-2026");
-  ok("单机模式结束课堂生成报告", ended.ok === true && ended.ended === true && ended.report.summary.totalQuestions === 1 && ended.codeRefreshed === true);
-  ok("单机模式结束课堂后课堂码已刷新（旧码作废）", C.hasDemoCode() === false);
+  ok("单机模式结束课堂生成报告", ended.ok === true && ended.ended === true && ended.report.summary.totalQuestions === 1 && ended.codeReused === true && ended.classActive === false);
+  ok("单机模式结束课堂后课堂码沿用（原码仍有效）", C.hasDemoCode() === true);
+  {
+    const closed = await C.enterRoom("student", "ISAD-2026", "下课后再进");
+    ok("单机模式结束课堂后学生无法进入（非课堂期间）", closed.ok === false && /已结束/.test(closed.error) && /不在课堂时间/.test(closed.error));
+  }
   const syEnd = await C.sync({dm: 0, q: 0, att: 0});
-  ok("单机模式结束课堂后本节课互动数据已清空", syEnd.ended === true && syEnd.questions.length === 0 && syEnd.danmaku.length === 0);
+  ok("单机模式结束课堂后本节课互动数据已清空", syEnd.ended === true && syEnd.classActive === false && syEnd.questions.length === 0 && syEnd.danmaku.length === 0);
   C.setIdentity("student", "ISAD-2026", "演示同学");
+  const syClosed = await C.sync({dm: 0, q: 0, att: 0});
+  ok("单机模式学生端非课堂期间同步只返回已结束且无数据", syClosed.classActive === false && syClosed.ended === true && syClosed.questions.length === 0 && syClosed.danmaku.length === 0);
+  let blockedDm = "";
+  try { await C.sendDanmaku("下课弹幕"); } catch(e){ blockedDm = e.message; }
+  ok("单机模式学生下课不能发弹幕", /不在课堂时间/.test(blockedDm));
+  const closedIn = await C.checkIn("演示同学");
+  ok("单机模式学生下课不能签到", closedIn.ok === false && /不在课堂时间/.test(closedIn.error));
   rr = await C.fetchReport("ISAD-2026", "演示同学");
   ok("单机模式学生端结束可看报告投影", rr.ended === true && rr.report.me.accuracy === 100 && rr.report.questions[0].myAnswer.correct === true && rr.report.students === undefined);
+  /* 沿用原课堂码重新开课：无需重新设码；新课堂开始清理上节报告，学生可重新进入 */
+  const reuseOk = await C.checkTeacherCode(DEMO_CODE);
+  ok("单机模式结束课堂后可沿用原课堂码重新开课", reuseOk === true);
+  {
+    const reopened = await C.enterRoom("student", "ISAD-2026", "下课后再进");
+    ok("单机模式沿用原码开课后学生可重新进入", reopened.ok === true);
+  }
+  C.setIdentity("student", "ISAD-2026", "演示同学");
+  rr = await C.fetchReport("ISAD-2026", "演示同学");
+  ok("单机模式沿用原码开课后上节课固化报告已清理", rr.ended === false && !rr.report);
   C.setIdentity("teacher", "ISAD-2026", "演示教师");
   await C.reopenClass("ISAD-2026");
   const sy2 = await C.sync({dm: 0, q: 0, att: 0});
-  ok("单机模式重新开放课堂", sy2.ended === false && typeof sy2.dmMax === "number");
+  ok("单机模式重新开放课堂", sy2.ended === false && sy2.classActive === true && typeof sy2.dmMax === "number");
   const nw = new Date(), hm = x => ("0" + x.getHours()).slice(-2) + ":" + ("0" + x.getMinutes()).slice(-2);
   const wc1 = new Date(nw.getTime() + 3 * 3600000), wc2 = new Date(nw.getTime() + 4 * 3600000);
   const wo1 = new Date(nw.getTime() + 5 * 3600000), wo2 = new Date(nw.getTime() + 6 * 3600000);

@@ -499,3 +499,26 @@
 - `npm test` → 7/7 组通过（12 个 JS 语法、12/12、15/15、93/93、144/144、数据入仓校验、9 个交付文件红线检查）。
 - 在线判定口径：会话最近活跃（写接口/心跳/sync）在 TTL 内才算在线；`/api/hello` 查询不续期；教师关闭/刷新页面立即上报离线，异常断开由 TTL 兜底；离线会话保留凭据供原设备恢复，新教师设码或结束课堂后旧会话/旧设备全部失效。
 - 课堂号与课堂码语义：课堂号是数据分区标识（默认 `ISAD-2026`），不需要每次不同；课堂码是教师进入的一次性口令，结束课堂后清空需重新设定，但也不要求每次不同（仅存哈希且一次性使用）。
+
+
+## [1.11.0-w16] - 2026-12-25 — 课堂码可沿用、非课堂期间学生无法进入（课堂进行状态 + 教师在线宽限）
+
+用户要求：① 发布到线上；② 课堂码可以沿用；③ 非课堂期间学生无法进入。
+
+### 改动文件
+
+| 文件 | 改动类型 | 改动原因 |
+| --- | --- | --- |
+| `server/lan-server.js` | 修改 | `emptyDb()` 增 `lastCode`、`classActive`、`classSeenAt`；新增 `classOpen(room)`：`classActive` 为真且存在教师有效在线（或在 `TEACHER_TTL` 宽限内）且该课堂无固化结束报告才算课堂进行中；`/api/code/check` 与 `/api/session/resume`、`/api/report/reopen` 置 `classActive:true` 并更新 `classSeenAt`、清理上节固化报告；`/api/code/check` 记住 `lastCode`；`/api/report/end` 置 `classActive:false` 并恢复 `db.code = lastCode`（课堂码沿用，结束期间原码保留可再次验证）、清空会话/教师设备/互动数据；`/api/code` 设码条件改为 `!teacherOnline() && !classOpen()`，非课堂期间可直接设新码（覆盖沿用码）；`/api/enter`、`/api/danmaku`、`/api/answers`、`/api/attendance/in|out` 对学生校验 `classOpen` 否则 403；`/api/sync` 学生身份非课堂期间只返回 `classActive:false` 与 `ended` 不下发数据，正常响应增 `classActive`；`/api/teacher/offline` 记录离线时刻作为宽限起点；`/api/hello` 增 `classActive`。 | 非课堂期间（未开课、已结束、教师离开超过 TTL）学生端无法进入、不能发弹幕/答题/签到；课堂码结束课堂后保留可沿用；教师刷新页面/短暂离线不打断课堂，离开超时后课堂自动失效，新教师仍可设新码。 |
+| `05-实施成果/demo/mock-cloud.js` | 修改 | 新增 `LAST_CODE_KEY`、`classOpen()`；`checkTeacherCode` 成功后置 `classActive:true`、记住 `lastCode`、清上节报告；`endClass` 置 `classActive:false`、恢复课堂码 `CODE_KEY`（沿用）、清空 `usedTeacherCodes`；`setDemoCode` 非课堂期间设新码清上节报告；`enterRoom` / `sendDanmaku` / `submitAnswer` / `checkIn` / `checkOut` 对非课堂期间学生拒绝；`sync` 学生非课堂期间返回 `classActive:false` 与 `ended`；`reopenClass` 置 `classActive:true`；`clearAll` 重置 `classActive/reports` 并清 `LAST_CODE_KEY`。 | 单机模式与在线共享同口径：课堂码沿用、非课堂期间学生无法进入与互动。 |
+| `05-实施成果/classflow.js` | 修改 | 新增 `handleStudentClassClosed(d)` 与 `applyStudentEndedUI(ended)`：学生端同步收到 `classActive:false` 即停止轮询——若在课堂主页面则切换只读结束态（题目区提示、禁用弹幕输入、刷新报告区可继续看课堂报告），若仅残留身份（刷新后在首页）则清除身份返回首页；`startLiveSync` 重置 `state.live.ended`；`sendLive`/签到/签退在结束态拦截；`openStudentPanel` 结束态直接呈现只读态；结束课堂确认/提示文案改为「停止学生端进入与互动、课堂码保留可沿用」；`endClass` 按钮文案改「结束课堂并生成报告」；重设码提示改为可沿用原码或另设。 | 学生端非课堂期间不再停留互动；教师结束课堂后明确提示课堂码沿用。 |
+| `index.html` | 修改 | 首页提示更新：验证开课后学生才能进入、结束课堂后学生端停止进入、原课堂码仍可沿用；学生端提示「仅在教师开课期间可进入」；「上课三步」第②③步同步说明。 | 让教师/学生一眼看懂课堂期间与课堂码沿用规则。 |
+| `05-实施成果/demo/verify-lan.js` | 修改 | 新增断言：未开课/结束课堂后/仅设新码未验证/教师离开超时后学生不能进入、不能发弹幕签到、学生端同步只返回 `classActive:false`；结束课堂后课堂码沿用（`hasCode:true`）、原码可重新验证开课并清理上节报告；新教师无令牌设新码后须验证才开课；TTL 场景下课堂自动失效与新教师开课后学生恢复可进入（164/164）。 | 覆盖课堂码沿用与非课堂期间限制。 |
+| `05-实施成果/demo/verify-demo.js` | 修改 | 新增断言：单机模式未开课/结束课后学生无法进入、非课堂期间学生同步无数据、不能发弹幕/签到；结束课堂后课堂码沿用（`hasDemoCode:true`）、原码可重新开课并清理上节报告；前端含 `handleStudentClassClosed/applyStudentEndedUI` 与首页沿用说明文案（104/104）。 | 覆盖单机模式与首页文案。 |
+| `04-详细设计.md` / `06-测试报告.md` / `07-部署交付.md` / `08-AI交互过程证明.md` | 修改 | 同步 §4.6 课堂进行状态与课堂码沿用（I-32）、REG-07 104/104、REG-08 164/164、D7 版本与说明、D8 I-32 与 §5.20。 | 文档与实现、测试、部署一致。 |
+
+### 验证
+
+- `npm test` → 7/7 组通过（12 个 JS 语法、12/12、15/15、104/104、164/164、数据入仓校验、9 个交付文件红线检查），证据见 `05-实施成果/tests/evidence/all-tests-output.txt`。
+- 课堂码沿用：结束课堂后原课堂码保留为待验证码（`hasCode:true`，旧会话/旧教师设备仍清空），教师回首页输入原码即可验证开下一节课并清理上节报告；无教师在线且非课堂期间也可直接另设新码。
+- 非课堂期间学生无法进入：教师未验证开课、已结束课堂、或教师离线超过 TTL（默认 150s，刷新页面/切标签有约 150s 宽限不打断课堂）时，`/api/enter`、弹幕、作答、签到签退均返回 403，`/api/sync` 学生端只收到 `classActive:false` 并停止互动。

@@ -56,7 +56,7 @@
         <form id="studentForm" class="role-form">
           <label>课堂号<input id="sRoom" type="text" maxlength="24" value="ISAD-2026" required></label>
           <label>姓名 / 昵称<input id="sName" type="text" maxlength="40" placeholder="填写真实姓名用于签到" required></label>
-          <p class="role-hint">进入后先点「签到」，下课前点「签退」；同一设备只能用一个姓名签到。</p>
+          <p class="role-hint" id="studentHint">仅在教师开课期间可进入；进入后先点「签到」，下课前点「签退」；同一设备只能用一个姓名签到。</p>
           <button class="role-btn" type="submit">进入课堂</button>
         </form>
       </section>
@@ -66,8 +66,8 @@
       <h3>上课三步</h3>
       <div class="help-grid" id="helpGrid">
         <div><b>① 教师先打开本页</b><span>设定课堂码 → 进入教师端 → 导入学生名单。</span></div>
-        <div><b>② 把本页网址发给学生</b><span>学生选「学生端」填课堂号与姓名进入，点「签到」。</span></div>
-        <div><b>③ 课堂互动</b><span>教师端可看签到人数、名单与时间，发题、管弹幕、看统计；下课前学生点「签退」。</span></div>
+        <div><b>② 教师验证课堂码开课</b><span>把本页网址发给学生；学生选「学生端」填课堂号与姓名进入（非课堂期间无法进入），点「签到」。</span></div>
+        <div><b>③ 课堂互动与下课</b><span>教师端看签到、发题、管弹幕、看报告；下课前学生点「签退」。教师点「结束课堂」后学生端停止进入，课堂码可沿用至下一节课。</span></div>
       </div>
       <p class="help-foot" id="runStatus"></p>
     </section>
@@ -129,7 +129,7 @@
         codeLabel.textContent = "教师课堂码";
         codeInput.placeholder = "输入本次课堂码";
         codeInput.required = true;
-        codeHint.textContent = "输入已设定的课堂码进入教师端；用过后可在工作台重设。";
+        codeHint.textContent = "输入已设定的课堂码进入教师端；结束课堂后原课堂码仍可沿用，也可在教师端重设课堂码。";
         tSubmit.textContent = "验证并进入教师端";
       } else if(hasSession){
         codeLabel.textContent = "已有教师在线";
@@ -141,7 +141,7 @@
         codeLabel.textContent = "设定本次课堂码";
         codeInput.placeholder = "首次使用由教师设定";
         codeInput.required = true;
-        codeHint.textContent = "设定后请记住，用来进入教师端；结束课堂后将自动回到这里重新设码。原教师离线超时后也会自动释放。";
+        codeHint.textContent = "设定后请记住，用来进入教师端；教师验证后学生才能进入课堂，结束课堂后学生端停止进入，课堂码可继续沿用。原教师离线超时后也会自动释放。";
         tSubmit.textContent = "设定课堂码并进入教师端";
       }
       /* 仅「已有教师在线」阻塞态自动轮询：原教师离线后无需手动点刷新即可设码 */

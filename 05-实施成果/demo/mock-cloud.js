@@ -13,6 +13,7 @@
   var ID_KEY = "isad_classflow_live_identity_v1";
   var DATA_KEY = "cf_mock_data_v1";
   var CODE_KEY = "cf_mock_code_hash_v1";
+  var LAST_CODE_KEY = "cf_mock_last_code_hash_v1";
 
   var CFG = {
     endpoint: "local-mock://classflow-demo",
@@ -26,7 +27,7 @@
     identity: null,
     usedTeacherCodes: [],
     presence: {},
-    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
+    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
   };
 
   function trim(v){ return String(v == null ? "" : v).trim(); }
@@ -59,20 +60,27 @@
     } catch(e){ return Promise.resolve(null); }
   }
 
-  /* 演示者现场设定一次性课堂码：只存哈希，不存明文 */
+  /* 演示者现场设定课堂码：只存哈希，不存明文；课堂码可沿用（结束课堂后自动恢复，可用原码开下一节课） */
   function setDemoCode(raw){
     var code = trim(raw);
     if(!code) return Promise.resolve(false);
-    var wasFirst = !hasDemoCode();
     return sha256Hex(code).then(function(hash){
       var record = hash !== null
         ? {algo: "sha256", hash: hash}
         : {algo: "fnv1a", hash: fnv1a(code)};
       save(CODE_KEY, record);
-      /* 设新课堂码开新课：清理上一节课结束后的固化报告 */
-      if(wasFirst && state.data && state.data.reports){ state.data.reports = {}; persist(); }
+      save(LAST_CODE_KEY, record);
+      /* 非课堂期间设新码视为准备新课堂：清理上一节课结束后的固化报告 */
+      if(!state.data.classActive && state.data.reports){ state.data.reports = {}; persist(); }
       return true;
     });
+  }
+  /* 课堂是否进行中：教师验证课堂码即开课，结束课堂即下课；非课堂期间学生端不能进入与互动 */
+  function classOpen(room){
+    var r = trim(room) || CFG.defaultRoom;
+    if(!state.data.classActive) return false;
+    if(state.data.reports && state.data.reports[r]) return false;
+    return true;
   }
   function hasDemoCode(){ return !!load(CODE_KEY, null); }
   function checkTeacherCode(code){
@@ -85,8 +93,14 @@
       var consumed = expected.algo + ":" + got;
       if(state.usedTeacherCodes.indexOf(consumed) > -1) return false;
       state.usedTeacherCodes.push(consumed);
+      /* 记住本次课堂码：结束课堂后恢复，供下一节课继续沿用 */
+      save(LAST_CODE_KEY, expected);
       /* 一次性消费：验证成功后清除待验证的码，页面切回可重设状态 */
       try { localStorage.removeItem(CODE_KEY); } catch(e){}
+      /* 教师验证课堂码即开课：学生端允许进入；上一节课固化报告随新课堂开始清理 */
+      state.data.classActive = true;
+      if(state.data.reports) state.data.reports = {};
+      persist();
       return true;
     });
   }
@@ -126,6 +140,7 @@
   function sendDanmaku(text){
     var id = state.identity;
     if(!id) return Promise.reject(new Error("请先进入课堂"));
+    if(id.role === "student" && !classOpen(id.room)) return Promise.reject(new Error("当前不在课堂时间内，暂不能发送弹幕"));
     var content = trim(text).slice(0, 200);
     if(!content) return Promise.reject(new Error("弹幕内容不能为空"));
     var row = {id: ++state.data.seq.danmaku, room: id.room, content: content, nickname: id.nickname, visible: true, created_at: new Date().toISOString()};
@@ -196,6 +211,7 @@
 
   function submitAnswer(questionId, choice, text){
     if(!state.identity) return Promise.reject(new Error("请先进入课堂"));
+    if(state.identity.role === "student" && !classOpen(state.identity.room)) return Promise.reject(new Error("当前不在课堂时间内，暂不能作答"));
     var qid = parseInt(questionId, 10), idx = parseInt(choice, 10);
     var answerText = trim(text).slice(0, 1000);
     if(isNaN(idx)) idx = -1;
@@ -216,6 +232,12 @@
 
   function enterRoom(role, room, nickname){
     if(role === "student"){
+      /* 非课堂期间（教师未开课或已结束课堂）学生端不能进入 */
+      if(!classOpen(room)){
+        return Promise.resolve({ok: false, inClass: false, error: (state.data.reports && state.data.reports[trim(room) || CFG.defaultRoom])
+          ? "本节课已结束，当前不在课堂时间内，暂不能进入学生端"
+          : "课堂尚未开始，当前不在课堂时间内，暂不能进入学生端"});
+      }
       var key = (trim(room) || CFG.defaultRoom) + "::" + trim(nickname);
       var dev = getDeviceId();
       var cur = state.presence[key];
@@ -327,6 +349,7 @@
   }
   function checkIn(nickname){
     if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签到"});
+    if(!classOpen(state.identity.room)) return Promise.resolve({ok: false, error: "当前不在课堂时间内，暂不能签到"});
     var w = inWindow("in");
     if(!w.ok) return Promise.resolve({ok: false, error: w.error || "当前不在教师开放的签到时段"});
     var dev = getDeviceId(), name = trim(nickname || state.identity.nickname);
@@ -350,6 +373,7 @@
   }
   function checkOut(){
     if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签退"});
+    if(!classOpen(state.identity.room)) return Promise.resolve({ok: false, error: "当前不在课堂时间内，暂不能签退"});
     var w = inWindow("out");
     if(!w.ok) return Promise.resolve({ok: false, error: w.error || "当前不在教师开放的签退时段"});
     var dev = getDeviceId(), d = state.data;
@@ -365,9 +389,16 @@
   function fetchAttendance(){ return Promise.resolve(attendanceSnapshot()); }
   function sync(since){
     var s = since || {}, dm = parseInt(s.dm, 10) || 0, q = parseInt(s.q, 10) || 0, att = parseInt(s.att, 10) || 0;
+    var me = state.identity;
+    /* 学生端：非课堂期间不下发课堂数据，只通知「已结束/未开始」，学生端不能继续互动 */
+    if(me && me.role === "student" && !classOpen(me.room)){
+      var mr = trim(me.room) || CFG.defaultRoom;
+      return Promise.resolve({ok: true, classActive: false, ended: !!(state.data.reports && state.data.reports[mr]),
+        danmaku: [], questions: [], dmMax: 0, attSeq: state.data.seq.attendance || 0, attendance: null});
+    }
     var snap = attendanceSnapshot();
     return Promise.resolve({
-      ok: true,
+      ok: true, classActive: !!state.data.classActive,
       danmaku: state.data.danmaku.filter(function(r){ return r.room === roomOf() && r.id > dm; }).sort(function(a,b){return a.id-b.id;}).slice(0, 100),
       questions: state.data.questions.filter(function(r){ return r.room === roomOf() && r.published && r.id > q; }).sort(function(a,b){return a.id-b.id;}).slice(0, 100)
         .map(function(r){ return {id: r.id, room: r.room, type: r.type || "choice", stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; }),
@@ -514,18 +545,23 @@
     state.data.deviceNames = {};
     state.data.attendanceLog = [];
     state.data.attWindow = null;
-    /* 刷新课堂码：作废旧码，下节课须回首页重新设定课堂码 */
+    state.data.classActive = false;
+    /* 课堂码沿用：恢复本次所用课堂码，下一节课可直接用原码进入；结束期间学生端不能进入 */
     state.usedTeacherCodes = [];
     try { localStorage.removeItem(CODE_KEY); } catch(e){}
+    var lastCode = load(LAST_CODE_KEY, null);
+    if(lastCode) save(CODE_KEY, lastCode);
     persist();
-    return Promise.resolve({ok: true, ended: true, endedAt: report.endedAt, report: report, codeRefreshed: true});
+    return Promise.resolve({ok: true, ended: true, endedAt: report.endedAt, report: report, codeReused: true, classActive: false});
   }
   function reopenClass(room){
     if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师端可重新开放课堂"));
     var r = trim(room) || roomOf();
     if(state.data.reports) delete state.data.reports[r];
+    /* 重新开放课堂：课堂恢复进行中，学生端可重新进入 */
+    state.data.classActive = true;
     persist();
-    return Promise.resolve({ok: true, ended: false});
+    return Promise.resolve({ok: true, ended: false, classActive: true});
   }
 
   function poll(task, ms){
@@ -540,11 +576,12 @@
   }
 
   function clearAll(){
-    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], reports: {}, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
+    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
     state.usedTeacherCodes = [];
     try {
       localStorage.removeItem(DATA_KEY);
       localStorage.removeItem(CODE_KEY);
+      localStorage.removeItem(LAST_CODE_KEY);
       localStorage.removeItem(ID_KEY);
       localStorage.removeItem("isad_classflow_roster_v1");
     } catch(e){}
@@ -553,6 +590,8 @@
 
   state.identity = loadIdentity();
   state.data = load(DATA_KEY, state.data);
+  if(typeof state.data.classActive !== "boolean") state.data.classActive = false;
+  if(!state.data.reports) state.data.reports = {};
 
   window.ClassFlowCloud = {
     config: CFG,
