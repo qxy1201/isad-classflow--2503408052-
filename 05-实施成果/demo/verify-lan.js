@@ -114,12 +114,20 @@ function spawnSecond(port, dbFile, extraEnv){
     ok("正确课堂码通过", r.json.ok === true);
     const teacherToken = r.json.token;
     ok("教师校验返回会话令牌", typeof teacherToken === "string" && teacherToken.length >= 16);
+    /* 准入三道门槛：教师开课中 → 课堂号与教师当前开课课堂号一致 → 姓名在学生名单内 */
+    const ROSTER_JSON = '{"学生":[{"学号":"2503408052","姓名":"瞿欣媛"},{"学号":"2503408053","姓名":"测试同学"},{"学号":"2503408054","姓名":"在线同学"},{"学号":"2503408055","姓名":"另一位同学"},{"学号":"2503408056","姓名":"时段同学"}]}';
     r = await req("POST", "/api/enter", {identity: student, deviceId: "dev-early-0001"});
-    ok("教师验证课堂码开课后学生可进入课堂", r.status === 200 && r.json.ok === true);
-    r = await req("POST", "/api/roster", {roster: '{"学生":[{"学号":"2503408052","姓名":"瞿欣媛"}]}'});
+    ok("开课后尚未导入名单时学生不能进入（名单未导入）", r.status === 403 && r.json.ok === false && r.json.code === "noRoster" && /尚未导入.*名单/.test(r.json.error));
+    r = await req("POST", "/api/roster", {roster: ROSTER_JSON});
     ok("无教师令牌保存名单被拒", r.status === 403);
-    r = await req("POST", "/api/roster", {token: teacherToken, roster: '{"学生":[{"学号":"2503408052","姓名":"瞿欣媛"}]}'});
+    r = await req("POST", "/api/roster", {token: teacherToken, roster: ROSTER_JSON});
     ok("教师令牌可保存名单", r.status === 200 && r.json.ok === true);
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "ISAD-2026", nickname: "名单外同学"}, deviceId: "dev-early-0001"});
+    ok("姓名不在学生名单内不能进入课堂", r.status === 403 && r.json.ok === false && r.json.code === "notInRoster" && /不在本节课学生名单/.test(r.json.error));
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "NO-SUCH-ROOM", nickname: "测试同学"}, deviceId: "dev-early-0001"});
+    ok("课堂号没有老师开课时不能进入（不让独自进空课堂）", r.status === 403 && r.json.ok === false && r.json.code === "room" && /NO-SUCH-ROOM.*没有老师开课/.test(r.json.error) && r.json.error.indexOf("ISAD-2026") === -1);
+    r = await req("POST", "/api/enter", {identity: student, deviceId: "dev-early-0001"});
+    ok("教师验证课堂码开课、名单已导入且课堂号一致后学生可进入课堂", r.status === 200 && r.json.ok === true);
     r = await req("GET", "/api/roster");
     ok("名单可由服务端共享读取", r.status === 200 && !!r.json.roster && r.json.roster.indexOf("2503408052") > -1);
     r = await req("POST", "/api/code/check", {code: CODE});
@@ -147,7 +155,7 @@ function spawnSecond(port, dbFile, extraEnv){
     const resumedToken = r.json.token;
     r = await req("GET", "/api/hello?token=" + encodeURIComponent(teacherToken2));
     ok("恢复后旧教师令牌已轮换失效", r.json.teacherSessionValid === false);
-    r = await req("POST", "/api/roster", {token: resumedToken, roster: '{"学生":[{"学号":"2503408052","姓名":"瞿欣媛"}]}'});
+    r = await req("POST", "/api/roster", {token: resumedToken, roster: ROSTER_JSON});
     ok("恢复后的新令牌具备教师写权限", r.status === 200 && r.json.ok === true);
 
     /* 教师在线判定：心跳续期 / 主动离线 / 状态查询不误续期 / 离线设备仍可恢复 */
@@ -409,6 +417,31 @@ function spawnSecond(port, dbFile, extraEnv){
     ok("沿用原码开课后学生可重新进入", r.status === 200 && r.json.ok === true);
     r = await req("GET", "/api/sync?room=ISAD-2026&role=student&name=" + encodeURIComponent(student.nickname) + "&deviceId=dev-reuse-enter-01&sinceDm=0&sinceQ=0&sinceAtt=0");
     ok("沿用开课后学生端同步恢复课堂进行中", r.status === 200 && r.json.classActive === true && r.json.ended === false);
+
+    /* 教师切换到另一课堂号开课：学生填旧课堂号或随意课堂号都被拦下并提示没有老师开课，填对课堂号+名单内姓名才可进入 */
+    r = await req("POST", "/api/enter", {identity: {role: "teacher", room: "CS-2026", nickname: "测试教师"}, deviceId: "teacher-dev-reuse", token: reuseToken});
+    ok("教师进入课堂时可指定当前开课课堂号", r.status === 200 && r.json.ok === true);
+    r = await req("POST", "/api/enter", {identity: student, deviceId: "dev-room-01"});
+    ok("教师换课堂号后，填旧课堂号的学生被拦下并提示该课堂号没有老师开课", r.status === 403 && r.json.code === "room" && /ISAD-2026.*没有老师开课/.test(r.json.error));
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "CS-2026", nickname: "名单外同学"}, deviceId: "dev-room-01"});
+    ok("填对课堂号但姓名不在名单仍不能进入", r.status === 403 && r.json.code === "notInRoster");
+    r = await req("POST", "/api/enter", {identity: {role: "student", room: "CS-2026", nickname: "测试同学"}, deviceId: "dev-room-01"});
+    ok("填对课堂号且姓名在名单内可进入对应课堂", r.status === 200 && r.json.ok === true);
+    r = await req("GET", "/api/sync?room=CS-2026&role=student&name=" + encodeURIComponent("测试同学") + "&deviceId=dev-room-01&sinceDm=0&sinceQ=0&sinceAtt=0");
+    ok("对应课堂号的学生端同步正常", r.status === 200 && r.json.classActive === true);
+    r = await req("GET", "/api/sync?room=ISAD-2026&role=student&name=" + encodeURIComponent("测试同学") + "&deviceId=dev-room-01&sinceDm=0&sinceQ=0&sinceAtt=0");
+    ok("旧课堂号的学生端同步不下发数据并提示没有老师开课", r.status === 200 && r.json.classActive === false && r.json.code === "room" && /没有老师开课/.test(r.json.error));
+    r = await req("POST", "/api/danmaku", {identity: {role: "student", room: "ISAD-2026", nickname: "测试同学"}, text: "错课堂弹幕"});
+    ok("错课堂号不能发弹幕", r.status === 403 && r.json.code === "room");
+    r = await req("POST", "/api/answers", {identity: {role: "student", room: "CS-2026", nickname: "名单外同学"}, question_id: 1, choice: 0});
+    ok("填对课堂号但名单外姓名仍不能提交答卷", r.status === 403 && r.json.code === "notInRoster");
+    r = await req("POST", "/api/attendance/in", {identity: {role: "student", room: "CS-2026", nickname: "名单外同学"}, deviceId: "dev-room-02", nickname: "名单外同学"});
+    ok("填对课堂号但名单外姓名仍不能签到", r.status === 403 && r.json.code === "notInRoster");
+    r = await req("GET", "/api/hello");
+    ok("hello 返回当前开课课堂号", r.status === 200 && r.json.room === "CS-2026");
+    r = await req("POST", "/api/enter", {identity: teacher, deviceId: "teacher-dev-reuse", token: reuseToken});
+    const helloBack = await req("GET", "/api/hello");
+    ok("教师切回原课堂号后 hello 同步更新", r.status === 200 && r.json.ok === true && helloBack.json.room === "ISAD-2026");
     r = await req("GET", "/api/report?room=ISAD-2026&name=" + encodeURIComponent(student.nickname));
     ok("沿用开课后上节课固化报告已清理", r.json.ended === false && !r.json.report);
     r = await req("GET", "/api/report?room=ISAD-2026&reportToken=" + encodeURIComponent(endReportToken));
@@ -472,6 +505,8 @@ function spawnSecond(port, dbFile, extraEnv){
     r = await req2("POST", "/api/code/check", {code: "ttl-code-2026", deviceId: "ttl-dev-a"});
     const ttlTokA = r.json.token;
     ok("TTL 场景：教师验证进入并计为在线", typeof ttlTokA === "string" && (await req2("GET", "/api/hello")).json.hasTeacherSession === true);
+    r = await req2("POST", "/api/roster", {token: ttlTokA, roster: ROSTER_JSON});
+    ok("TTL 场景：教师导入学生名单", r.status === 200 && r.json.ok === true);
     await sleep(900);
     r = await req2("GET", "/api/teacher/ping?token=" + encodeURIComponent(ttlTokA));
     ok("TTL 场景：心跳续期成功", r.status === 200 && r.json.online === true);

@@ -44,7 +44,13 @@
   /* 同课堂同姓名只允许一台设备在线：进入时占用、心跳续期、切换身份释放 */
   function enterRoom(role, room, nickname){
     var id = {role: role, room: trim(room) || CFG.defaultRoom, nickname: trim(nickname)};
-    return api("/api/enter", "POST", {identity: id, deviceId: getDeviceId()})
+    var payload = {identity: id, deviceId: getDeviceId()};
+    /* 教师端进入时附上会话令牌：服务端据此把该课堂号记为「正在开课的课堂号」，学生须填对才能进 */
+    if(role === "teacher"){
+      var tok = getTeacherToken();
+      if(tok) payload.token = tok;
+    }
+    return api("/api/enter", "POST", payload)
       .then(function(d){ return {ok: !!(d && d.ok)}; })
       .catch(function(e){ return {ok: false, error: (e && e.message) || "进入课堂失败"}; });
   }

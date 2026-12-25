@@ -57,7 +57,7 @@
         <form id="studentForm" class="role-form">
           <label>课堂号<input id="sRoom" type="text" maxlength="24" value="ISAD-2026" required></label>
           <label>姓名 / 昵称<input id="sName" type="text" maxlength="40" placeholder="填写真实姓名用于签到" required></label>
-          <p class="role-hint" id="studentHint">仅在教师开课期间可进入；进入后先点「签到」，下课前点「签退」；同一设备只能用一个姓名签到。</p>
+          <p class="role-hint" id="studentHint">需填写教师端当前使用的课堂号，且姓名在本节课学生名单内；仅在教师开课期间可进入，课堂号没有老师开课或姓名不在名单都会被拦下。进入后先点「签到」，下课前点「签退」。</p>
           <button class="role-btn" type="submit">进入课堂</button>
         </form>
         <button type="button" id="pastReportBtn" class="role-link past-report-link">查看往期课堂报告（非上课时间可回看，不能进入上课页面）</button>
@@ -67,8 +67,8 @@
     <section class="help-strip" id="help">
       <h3>上课三步</h3>
       <div class="help-grid" id="helpGrid">
-        <div><b>① 教师先打开本页</b><span>设定课堂码 → 进入教师端 → 导入学生名单。</span></div>
-        <div><b>② 教师验证课堂码开课</b><span>把本页网址发给学生；学生选「学生端」填课堂号与姓名进入（非课堂期间无法进入），点「签到」。</span></div>
+        <div><b>① 教师先打开本页</b><span>设定课堂码 → 进入教师端 → 导入学生名单（学生须在名单内才能进入）。</span></div>
+        <div><b>② 教师验证课堂码开课</b><span>把本页网址发给学生；学生选「学生端」填对课堂号（与教师端一致）与名单内姓名进入（课堂号无老师开课、姓名不在名单、非课堂期间都无法进入），点「签到」。</span></div>
         <div><b>③ 课堂互动与下课</b><span>教师端看签到、发题、管弹幕、看报告与参与画像；下课前学生点「签退」。教师点「结束课堂」后立即弹出本次报告（可导出 CSV 或生成只读分享，关闭后回到首页，之后还能点「查看上节课报告」重看），学生端停止进入、课堂码可沿用至下一节课；课后学生可点「查看往期课堂报告」回看本人表现并对比正确率趋势（不能进入上课页面），报告支持导出 CSV。</span></div>
       </div>
       <p class="help-foot" id="runStatus"></p>
@@ -106,6 +106,10 @@
       var lastId = JSON.parse(localStorage.getItem("isad_classflow_live_identity_v1") || "null");
       if(lastId && lastId.role === "teacher" && lastId.nickname){
         document.getElementById("tName").value = lastId.nickname;
+        if(lastId.room) document.getElementById("tRoom").value = lastId.room;
+      }
+      if(lastId && lastId.role === "student" && lastId.room){
+        document.getElementById("sRoom").value = lastId.room;
       }
     } catch(e){}
 

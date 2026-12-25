@@ -100,8 +100,18 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("同一课堂码第二次被拒（一次性）", (await C.checkTeacherCode(DEMO_CODE)) === false);
   ok("错误课堂码被拒", (await C.checkTeacherCode("wrong-code")) === false);
   {
-    const after = await C.enterRoom("student", "ISAD-2026", "课前同学");
-    ok("单机模式教师验证课堂码开课后学生可进入", after.ok === true);
+    const noRoster = await C.enterRoom("student", "ISAD-2026", "课前同学");
+    ok("单机模式开课后尚未导入名单时学生不能进入（名单未导入）", noRoster.ok === false && noRoster.code === "noRoster" && /尚未导入.*名单/.test(noRoster.error));
+  }
+  const DEMO_ROSTER = JSON.stringify({学生: [{"学号": "20260001", "姓名": "演示同学"}, {"学号": "20260002", "姓名": "答错同学"}]});
+  ok("单机模式保存学生名单", (await C.saveRoster(DEMO_ROSTER)) === true);
+  {
+    const wrongRoom = await C.enterRoom("student", "OTHER-ROOM", "课前同学");
+    ok("单机模式课堂号没有老师开课时不能进入（不让独自进空课堂）", wrongRoom.ok === false && wrongRoom.code === "room" && /OTHER-ROOM.*没有老师开课/.test(wrongRoom.error) && wrongRoom.error.indexOf("ISAD-2026") === -1);
+    const wrongName = await C.enterRoom("student", "ISAD-2026", "名单外同学");
+    ok("单机模式姓名不在学生名单内不能进入", wrongName.ok === false && wrongName.code === "notInRoster" && /不在本节课学生名单/.test(wrongName.error));
+    const after = await C.enterRoom("student", "ISAD-2026", "演示同学");
+    ok("单机模式教师验证课堂码开课、名单已导入且课堂号一致后学生可进入", after.ok === true);
   }
 
   C.setIdentity("student", "ISAD-2026", "演示同学");
@@ -133,6 +143,8 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("已设课堂码仅教师端可重设", serverSrc.indexOf("仅教师端可重设课堂码") > -1 && serverSrc.indexOf("db.sessions.indexOf(token)") > -1);
   ok("服务端提供名单共享接口", serverSrc.indexOf('p === "/api/roster" && req.method === "GET"') > -1 && serverSrc.indexOf('p === "/api/roster" && req.method === "POST"') > -1);
   ok("模拟云端与共享云端均支持名单共享", typeof C.saveRoster === "function" && typeof C.loadRoster === "function" && fs.readFileSync(path.join(ROOT, "05-实施成果/demo/lan-cloud.js"), "utf8").indexOf("function saveRoster(") > -1);
+  ok("服务端与模拟云端均按「开课中 + 课堂号一致 + 姓名在名单内」三项拦截学生端", serverSrc.indexOf("function studentGate(") > -1 && serverSrc.indexOf("function rosterNameSet(") > -1 && serverSrc.indexOf("function activeRoom(") > -1 && serverSrc.indexOf("function noteTeacherRoom(") > -1 && mockSrc.indexOf("function studentGate(") > -1 && mockSrc.indexOf("function activeRoom(") > -1 && html.indexOf("课堂号没有老师开课") > -1 && html.indexOf("名单内") > -1);
+  ok("局域网适配层进入课堂时附教师令牌上报开课课堂号", fs.readFileSync(path.join(ROOT, "05-实施成果/demo/lan-cloud.js"), "utf8").indexOf("if(role === \"teacher\"){") > -1 && fs.readFileSync(path.join(ROOT, "05-实施成果/demo/lan-cloud.js"), "utf8").indexOf("payload.token = tok") > -1);
 
   // 运行时权限闭环：学生端不可导入名单，教师端核验课堂码后可导入
   const nodes = {}, listeners2 = {};
@@ -199,6 +211,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("学生端调用导入被课堂码门禁拦截", mk("modalPart:.cf-modal-title").textContent === "教师身份验证");
   await C2.setDemoCode("guard-code-2026");
   ok("教师课堂码核验通过", (await CF2.unlockTeacher("guard-code-2026")) === true && CF2.isTeacher() === true);
+  ok("单机模式（第二实例）保存学生名单", (await C2.saveRoster(JSON.stringify({学生:[{学号:"20260001",姓名:"签到同学"},{学号:"20260002",姓名:"换名同学"}]}))) === true);
   ok("核验后悬浮条显示名单入口", dockButtons.roster.hidden === false);
   CF2.openImport();
   ok("教师端可打开名单导入", mk("modalPart:.cf-modal-title").textContent === "导入选课名单");
@@ -221,7 +234,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("弹幕仅进入课堂主页面后显示、登录页不显示", core.indexOf('body.classList.add("cf-live-active")') > -1 && core.indexOf("ensureDanmakuLayer()") > -1 && core.indexOf("firstTick") > -1 && css.indexOf("body:not(.cf-live-active) .cf-danmaku") > -1);
   ok("课堂报告界面与接口齐备（教师端详细/学生端投影）", core.indexOf("function renderTeacherReport(") > -1 && core.indexOf("function renderStudentReport(") > -1 && core.indexOf("function openReportModal(") > -1 && core.indexOf("endClass") > -1 && core.indexOf("每题正确率") > -1 && css.indexOf(".cf-rpt-table") > -1);
   ok("学生每条弹幕颜色不同（按消息 id 轮换六色）", core.indexOf("function dmColorFor(") > -1 && core.indexOf("shoot(r.content, r.nickname, r.id)") > -1 && core.indexOf("shoot(text, me && me.nickname, dmId)") > -1);
-  ok("学生端非课堂期间停止互动（结束/未开课提示并禁用输入）", core.indexOf("function handleStudentClassClosed(") > -1 && core.indexOf("function applyStudentEndedUI(") > -1 && core.indexOf("d.classActive === false") > -1 && html.indexOf("非课堂期间无法进入") > -1);
+  ok("学生端非课堂期间停止互动（结束/未开课提示并禁用输入）", core.indexOf("function handleStudentClassClosed(") > -1 && core.indexOf("function applyStudentEndedUI(") > -1 && core.indexOf("d.classActive === false") > -1 && html.indexOf("非课堂期间都无法进入") > -1);
   ok("首页说明课堂码可沿用", html.indexOf("原课堂码仍可沿用") > -1 && html.indexOf("课堂码可继续沿用") > -1);
   ok("首页提供独立「查看往期课堂报告」入口且绑定开窗", html.indexOf('id="pastReportBtn"') > -1 && html.indexOf("查看往期课堂报告") > -1 && html.indexOf("CF.openPastReports()") > -1);
   ok("往期报告回看与进入课堂页面相互独立（不调用 enterAs/enterRoom）", core.indexOf("function openPastReports(") > -1 && core.indexOf("function loadPastReports(") > -1 && core.indexOf("function viewPastReport(") > -1 && core.indexOf("function renderPastReportList(") > -1 && core.indexOf("openPastReports: openPastReports") > -1 && core.indexOf("listPastReports") > -1 && core.indexOf("fetchPastReport") > -1);
@@ -356,7 +369,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("单机模式结束课堂后可沿用原课堂码重新开课", reuseOk === true);
   ok("单机模式沿用原码开新课后上节课报告记录清空", C.getLastReportInfo() === null && C.getReportToken() === null);
   {
-    const reopened = await C.enterRoom("student", "ISAD-2026", "下课后再进");
+    const reopened = await C.enterRoom("student", "ISAD-2026", "演示同学");
     ok("单机模式沿用原码开课后学生可重新进入", reopened.ok === true);
   }
   C.setIdentity("student", "ISAD-2026", "演示同学");

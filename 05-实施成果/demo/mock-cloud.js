@@ -28,7 +28,7 @@
     identity: null,
     usedTeacherCodes: [],
     presence: {},
-    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], reportShares: [], classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
+    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], reportShares: [], classActive: false, room: CFG.defaultRoom, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
   };
 
   function trim(v){ return String(v == null ? "" : v).trim(); }
@@ -103,6 +103,29 @@
     if(state.data.reports && state.data.reports[r]) return false;
     return true;
   }
+  /* 当前开课课堂号：以教师端进入课堂时选择的课堂号为准（与局域网服务端同口径） */
+  function activeRoom(){ return trim(state.data.room) || CFG.defaultRoom; }
+  function normName(v){ return trim(v).replace(/\s+/g, ""); }
+  /* 学生端准入门槛（与 server/lan-server.js studentGate 同口径）：
+     教师开课中 → 课堂号等于教师当前开课课堂号（否则提示没有老师开课，不让独自进入）→ 姓名在学生名单内 */
+  function studentGate(room, name, label){
+    label = label || "进入学生端";
+    var r = trim(room) || CFG.defaultRoom;
+    if(!classOpen(r)){
+      return {code: "closed", inClass: false,
+        error: (state.data.reports && state.data.reports[r])
+          ? "本节课已结束，当前不在课堂时间内，暂不能" + label
+          : "课堂号「" + r + "」当前没有老师开课，不在课堂时间内，暂不能" + label};
+    }
+    if(r !== activeRoom()){
+      return {code: "room", inClass: false, error: "课堂号「" + r + "」当前没有老师开课，请核对教师端显示的课堂号后再" + label};
+    }
+    var list = mockRoster(), names = {}, n = 0;
+    list.forEach(function(st){ var nm = normName(st && st["姓名"]); if(nm && !names[nm]){ names[nm] = true; n++; } });
+    if(!n) return {code: "noRoster", inClass: false, error: "教师尚未导入本节课学生名单，暂不能" + label + "，请联系教师"};
+    if(!names[normName(name)]) return {code: "notInRoster", inClass: false, error: "姓名「" + trim(name) + "」不在本节课学生名单内，请核对姓名或联系教师"};
+    return null;
+  }
   function hasDemoCode(){ return !!load(CODE_KEY, null); }
   function checkTeacherCode(code){
     var raw = trim(code);
@@ -162,7 +185,10 @@
   function sendDanmaku(text){
     var id = state.identity;
     if(!id) return Promise.reject(new Error("请先进入课堂"));
-    if(id.role === "student" && !classOpen(id.room)) return Promise.reject(new Error("当前不在课堂时间内，暂不能发送弹幕"));
+    if(id.role === "student"){
+      var dmGate = studentGate(id.room, id.nickname, "发送弹幕");
+      if(dmGate) return Promise.reject(new Error(dmGate.error));
+    }
     var content = trim(text).slice(0, 200);
     if(!content) return Promise.reject(new Error("弹幕内容不能为空"));
     var row = {id: ++state.data.seq.danmaku, room: id.room, content: content, nickname: id.nickname, visible: true, created_at: new Date().toISOString()};
@@ -233,7 +259,10 @@
 
   function submitAnswer(questionId, choice, text){
     if(!state.identity) return Promise.reject(new Error("请先进入课堂"));
-    if(state.identity.role === "student" && !classOpen(state.identity.room)) return Promise.reject(new Error("当前不在课堂时间内，暂不能作答"));
+    if(state.identity.role === "student"){
+      var ansGate = studentGate(state.identity.room, state.identity.nickname, "作答");
+      if(ansGate) return Promise.reject(new Error(ansGate.error));
+    }
     var qid = parseInt(questionId, 10), idx = parseInt(choice, 10);
     var answerText = trim(text).slice(0, 1000);
     if(isNaN(idx)) idx = -1;
@@ -253,12 +282,16 @@
   }
 
   function enterRoom(role, room, nickname){
+    if(role === "teacher"){
+      /* 教师进入课堂：把所选课堂号记为「正在开课的课堂号」 */
+      var tr = trim(room) || CFG.defaultRoom;
+      if(state.data.room !== tr){ state.data.room = tr; persist(); }
+    }
     if(role === "student"){
-      /* 非课堂期间（教师未开课或已结束课堂）学生端不能进入 */
-      if(!classOpen(room)){
-        return Promise.resolve({ok: false, inClass: false, error: (state.data.reports && state.data.reports[trim(room) || CFG.defaultRoom])
-          ? "本节课已结束，当前不在课堂时间内，暂不能进入学生端"
-          : "课堂尚未开始，当前不在课堂时间内，暂不能进入学生端"});
+      /* 准入三道门槛：教师开课中 → 课堂号与当前开课课堂号一致 → 姓名在学生名单内 */
+      var gate = studentGate(room, nickname, "进入学生端");
+      if(gate){
+        return Promise.resolve({ok: false, inClass: false, code: gate.code, error: gate.error});
       }
       /* 姓名不与设备绑定：同一姓名换设备（电脑→手机）也可直接进入，在线记录更新为最新设备 */
       var key = (trim(room) || CFG.defaultRoom) + "::" + trim(nickname);
@@ -367,7 +400,8 @@
   }
   function checkIn(nickname){
     if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签到"});
-    if(!classOpen(state.identity.room)) return Promise.resolve({ok: false, error: "当前不在课堂时间内，暂不能签到"});
+    var inGate = studentGate(state.identity.room, state.identity.nickname, "签到");
+    if(inGate) return Promise.resolve({ok: false, code: inGate.code, error: inGate.error});
     var w = inWindow("in");
     if(!w.ok) return Promise.resolve({ok: false, error: w.error || "当前不在教师开放的签到时段"});
     var dev = getDeviceId(), name = trim(nickname || state.identity.nickname);
@@ -391,7 +425,8 @@
   }
   function checkOut(){
     if(!state.identity || state.identity.role !== "student") return Promise.resolve({ok: false, error: "仅学生端可签退"});
-    if(!classOpen(state.identity.room)) return Promise.resolve({ok: false, error: "当前不在课堂时间内，暂不能签退"});
+    var outGate = studentGate(state.identity.room, state.identity.nickname, "签退");
+    if(outGate) return Promise.resolve({ok: false, code: outGate.code, error: outGate.error});
     var w = inWindow("out");
     if(!w.ok) return Promise.resolve({ok: false, error: w.error || "当前不在教师开放的签退时段"});
     var dev = getDeviceId(), d = state.data;
@@ -408,11 +443,15 @@
   function sync(since){
     var s = since || {}, dm = parseInt(s.dm, 10) || 0, q = parseInt(s.q, 10) || 0, att = parseInt(s.att, 10) || 0;
     var me = state.identity;
-    /* 学生端：非课堂期间不下发课堂数据，只通知「已结束/未开始」，学生端不能继续互动 */
-    if(me && me.role === "student" && !classOpen(me.room)){
-      var mr = trim(me.room) || CFG.defaultRoom;
-      return Promise.resolve({ok: true, classActive: false, ended: !!(state.data.reports && state.data.reports[mr]),
-        danmaku: [], questions: [], dmMax: 0, attSeq: state.data.seq.attendance || 0, attendance: null});
+    /* 学生端：未开课 / 课堂号无老师开课 / 姓名不在名单，一律不下发课堂数据，只告知原因 */
+    if(me && me.role === "student"){
+      var syncGate = studentGate(me.room, me.nickname, "参与课堂互动");
+      if(syncGate){
+        var mr = trim(me.room) || CFG.defaultRoom;
+        return Promise.resolve({ok: true, classActive: false, code: syncGate.code, error: syncGate.error,
+          ended: !!(state.data.reports && state.data.reports[mr]),
+          danmaku: [], questions: [], dmMax: 0, attSeq: state.data.seq.attendance || 0, attendance: null});
+      }
     }
     var snap = attendanceSnapshot();
     return Promise.resolve({
@@ -691,7 +730,7 @@
   }
 
   function clearAll(){
-    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], reportShares: [], classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
+    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], reportShares: [], classActive: false, room: CFG.defaultRoom, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
     state.usedTeacherCodes = [];
     try {
       localStorage.removeItem(DATA_KEY);
@@ -707,6 +746,7 @@
   state.identity = loadIdentity();
   state.data = load(DATA_KEY, state.data);
   if(typeof state.data.classActive !== "boolean") state.data.classActive = false;
+  if(!trim(state.data.room)) state.data.room = CFG.defaultRoom;
   if(!state.data.reports) state.data.reports = {};
   if(!Array.isArray(state.data.reportHistory)) state.data.reportHistory = [];
   if(!Array.isArray(state.data.reportShares)) state.data.reportShares = [];

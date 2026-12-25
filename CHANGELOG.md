@@ -5,6 +5,30 @@
 
 ---
 
+## [1.13.5-w16] - 2026-12-25 — 学生准入三门槛：教师开课中 + 课堂号对应 + 姓名在学生名单内
+
+用户追问「学生能不能进教室看的是什么」，随后要求「要输入对应的课堂号且名字在名单内的才可以进去对应的课堂」，并补充「如果学生输入的课堂号无对应老师开课也该提醒而不是让学生一个人进去」。此前 `/api/enter` 只校验 `classOpen(room)`：`db.classActive` 是全局开关，学生把课堂号填成任意字符串都能进一个空房间、独自从在空课堂里；姓名也从不与名单比对。
+
+### 改动文件
+
+| 文件 | 改动类型 | 改动原因 |
+| --- | --- | --- |
+| `server/lan-server.js` | 修改 | ① `emptyDb()` 增 `room`（当前开课课堂号），`activeRoom()/noteTeacherRoom()` 在教师凭有效令牌 `/api/enter` 或教师端 `/api/sync` 时记录、`/api/hello` 返回；② 新增 `normName/rosterNameSet/studentGate(room,name,label)`：教师开课中 → 课堂号必须等于 `activeRoom()`（否则 403 `code:"room"`「课堂号「X」当前没有老师开课」，不泄露正确课堂号）→ 姓名必须在 `db.roster` 名单内（未导入 `noRoster`、不在名单 `notInRoster`）；③ `/api/enter`、`/api/danmaku`、`/api/answers`、`/api/attendance/in|out` 学生端统一走 `studentGate`，`/api/sync` 学生端不过门槛则返回 `classActive:false + code + error` 不下发数据；④ `/api/code` 的 `canSetFreely` 改用 `classOpen(activeRoom())`。 |
+| `05-实施成果/demo/mock-cloud.js` | 修改 | 同口径：`state.data.room` 记录教师进入课堂时所选课堂号（`enterRoom` 教师分支写入），`activeRoom()/studentGate()` 与 `lan-server.js` 一致；`enterRoom`、`sync`、`sendDanmaku`、`submitAnswer`、`checkIn`、`checkOut` 全部走门槛；`clearAll` 重置 `room`。 |
+| `05-实施成果/demo/lan-cloud.js` | 修改 | `enterRoom` 教师分支把 `token` 一并 POST，服务端据此把所选课堂号记为当前开课课堂号。 |
+| `05-实施成果/classflow.js` | 修改 | 学生端同步被拦时提示优先用服务端返回的 `d.error`（区分「没有老师开课」「姓名不在名单」「已结束」）。 |
+| `index.html` | 修改 | 学生提示改为「需填写教师端当前使用的课堂号，且姓名在本节课学生名单内…」；上课三步 ①② 同步说明名单与课堂号门槛；页面加载时用本机上次身份回填教师 `tRoom` 与学生 `sRoom`，避免刷新后课堂号被重置成默认值。 |
+| `05-实施成果/demo/verify-lan.js` | 修改 | 名单扩为 5 人（含各用例姓名）；新增断言：未导入名单 403 `noRoster`、名单外姓名 403 `notInRoster`、任意课堂号 403 `room` 且不泄露正确课堂号、教师指定新课堂号 `CS-2026` 后旧课堂号/错课堂号被拦（enter/sync/danmaku/answers/attendance）、填对课堂号+名单内姓名可进入、`/api/hello.room` 跟随教师课堂号；TTL 第二实例补导名单；断言 202→217。 |
+| `05-实施成果/demo/verify-demo.js` | 修改 | 单机同口径断言：未导入名单 `noRoster`、错课堂号 `room`、名单外姓名 `notInRoster`、开课+名单+课堂号一致可进入；源码断言服务端/模拟云端均有 `studentGate/rosterNameSet/activeRoom/noteTeacherRoom`、`lan-cloud.enterRoom` 教师分支附令牌；断言 149→156。 |
+| `04-详细设计.md` / `06-测试报告.md` / `07-部署交付.md` / `08-AI交互过程证明.md` / `server/README.md` | 修改 | 同步设计行（I-39 学生准入三门槛）、测试计数（156/156、217/217）、版本号 [1.13.5-w16]、D8 I-39 与 §5.27。 |
+
+### 验证
+
+- `npm test` → 7/7 组通过（`verify-demo.js` 156/156、`verify-lan.js` 217/217、12/12、15/15、语法、入仓校验、红线检查）。
+- 说明：名单仍是准入的必要条件，教师开课前需在教师端导入学生名单（首页上课三步 ① 已注明）。
+
+---
+
 ## [1.13.4-w16] - 2026-12-25 — 修复：同一姓名被“只允许一台设备在线”绑死，换设备（电脑→手机）进不了课堂
 
 用户反馈「不能把一个学生姓名和一个设备绑定。我电脑明明没用我名字登陆此次课堂，用手机时却被阻拦了」。根因：早期（I-26）加的“同一姓名只允许一台设备在线”限制——`/api/enter` 发现该姓名在另一台设备有条活跃记录就返回 409，而只要那台设备上的页面还开着就会每 ~2.5 秒用 `/api/sync` 续期，手机永远进不来；等于把姓名和设备绑死。

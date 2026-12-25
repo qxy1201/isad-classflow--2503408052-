@@ -30,7 +30,7 @@ function emptyDb(){
   return {
     danmaku: [], questions: [], answers: [],
     seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0},
-    code: null, lastCode: null, classActive: false, classSeenAt: 0,
+    code: null, lastCode: null, classActive: false, classSeenAt: 0, room: "ISAD-2026",
     usedCodes: [], sessions: [], sessionSeen: {}, teacherDevices: [], roster: null,
     attendance: {}, deviceNames: {}, attendanceLog: [],
     attWindow: null, reports: {}, reportHistory: [], reportShares: [], reportTokens: []
@@ -205,6 +205,50 @@ function rosterStudents(){
     if(obj && Array.isArray(obj["学生"])) out = obj["学生"];
   } catch(e){}
   return out;
+}
+/* 名单姓名集合（忽略空白差异）；名单未导入时返回 null */
+function normName(v){ return trim(v).replace(/\s+/g, ""); }
+function rosterNameSet(){
+  var m = {}, n = 0;
+  rosterStudents().forEach(function(st){
+    var name = normName(st && st["姓名"]);
+    if(name && !m[name]){ m[name] = true; n++; }
+  });
+  return n ? m : null;
+}
+/* 当前开课课堂号：以教师端进入/轮询时上报的课堂号为准（默认 ISAD-2026），用于拦住「填了没有老师开课的课堂号」 */
+function activeRoom(){
+  var r = trim(db.room);
+  return r || "ISAD-2026";
+}
+function noteTeacherRoom(room){
+  var r = trim(room);
+  if(r && db.room !== r){ db.room = r; persist(); }
+}
+/* 学生端准入门槛（全部由服务端判定，不依赖前端隐藏）：
+   ① 课堂进行中（教师已开课、未结束、教师在线未超时）；
+   ② 课堂号必须等于教师当前开课的课堂号——否则提示「该课堂号没有老师开课」；
+   ③ 姓名必须在本节课学生名单内，名单未导入时谁都不能进。 */
+function studentGate(room, name, label){
+  label = label || "进入学生端";
+  var r = trim(room) || "ISAD-2026";
+  if(!classOpen(r)){
+    return {code: "closed", inClass: false,
+      error: (db.reports && db.reports[r])
+        ? "本节课已结束，当前不在课堂时间内，暂不能" + label
+        : "课堂号「" + r + "」当前没有老师开课，不在课堂时间内，暂不能" + label};
+  }
+  if(r !== activeRoom()){
+    return {code: "room", inClass: false, error: "课堂号「" + r + "」当前没有老师开课，请核对教师端显示的课堂号后再" + label};
+  }
+  var names = rosterNameSet();
+  if(!names){
+    return {code: "noRoster", inClass: false, error: "教师尚未导入本节课学生名单，暂不能" + label + "，请联系教师"};
+  }
+  if(!names[normName(name)]){
+    return {code: "notInRoster", inClass: false, error: "姓名「" + trim(name) + "」不在本节课学生名单内，请核对姓名或联系教师"};
+  }
+  return null;
 }
 function reportOptionTexts(q){
   if((q.type || "choice") === "judge") return ["正确", "错误"];
@@ -579,7 +623,7 @@ function handleApi(req, res, url){
     var online = teacherOnline();
     var byToken = sessionExists(helloToken);
     var byDevice = !!(helloDevice && teacherDevices().indexOf(helloDevice) > -1 && db.sessions.length > 0);
-    send(res, 200, {ok: true, mode: "lan", room: "ISAD-2026", hasCode: !!db.code,
+    send(res, 200, {ok: true, mode: "lan", room: activeRoom(), hasCode: !!db.code,
       classActive: !!db.classActive,
       hasTeacherSession: online,
       teacherOnline: online,
@@ -653,7 +697,7 @@ function handleApi(req, res, url){
          新码会清空旧会话与旧教师设备绑定。
          不信任 remoteAddress=127.0.0.1，避免在线发布经代理转发时把远程请求误判为本机教师。 */
       var online = teacherOnline();
-      var canSetFreely = !online && !classOpen("ISAD-2026");
+      var canSetFreely = !online && !classOpen(activeRoom());
       if(!canSetFreely){
         if(!validTeacherToken(b.token || b.teacherToken)){
           send(res, 403, {ok: false, error: "已有教师在线，仅教师端可重设课堂码"});
@@ -734,8 +778,9 @@ function handleApi(req, res, url){
     readBody(req).then(function(b){
       var id = identityOf(b);
       if(!id){ send(res, 400, {error: "请先进入课堂"}); return; }
-      if(id.role === "student" && !classOpen(id.room)){
-        send(res, 403, {ok: false, error: "当前不在课堂时间内，暂不能发送弹幕"}); return;
+      if(id.role === "student"){
+        var dmGate = studentGate(id.room, id.nickname, "发送弹幕");
+        if(dmGate){ send(res, 403, {ok: false, code: dmGate.code, error: dmGate.error}); return; }
       }
       var content = trim(b.text).slice(0, 200);
       if(!content){ send(res, 400, {error: "弹幕内容不能为空"}); return; }
@@ -818,8 +863,9 @@ function handleApi(req, res, url){
     readBody(req).then(function(b){
       var id = identityOf(b);
       if(!id){ send(res, 400, {error: "请先进入课堂"}); return; }
-      if(id.role === "student" && !classOpen(id.room)){
-        send(res, 403, {ok: false, error: "当前不在课堂时间内，暂不能作答"}); return;
+      if(id.role === "student"){
+        var ansGate = studentGate(id.room, id.nickname, "作答");
+        if(ansGate){ send(res, 403, {ok: false, code: ansGate.code, error: ansGate.error}); return; }
       }
       var questionId = parseInt(b.question_id, 10), choice = parseInt(b.choice, 10);
       var text = trim(b.text).slice(0, 1000);
@@ -839,13 +885,15 @@ function handleApi(req, res, url){
       if(!id || !id.nickname){ send(res, 400, {ok: false, error: "请填写姓名"}); return; }
       if(dev.length < 8){ send(res, 400, {ok: false, error: "缺少设备标识"}); return; }
       prunePresence();
+      if(id.role === "teacher"){
+        /* 教师进入课堂：以当前课堂号作为「正在开课的课堂号」，只认有效教师令牌上报 */
+        if(validTeacherToken(b.token || b.teacherToken)) noteTeacherRoom(id.room);
+      }
       if(id.role === "student"){
-        /* 非课堂期间（教师未开课或已结束课堂）学生端不能进入 */
-        if(!classOpen(id.room)){
-          send(res, 403, {ok: false, inClass: false,
-            error: (db.reports && db.reports[id.room])
-              ? "本节课已结束，当前不在课堂时间内，暂不能进入学生端"
-              : "课堂尚未开始，当前不在课堂时间内，暂不能进入学生端"});
+        /* 准入三道门槛（服务端判定）：教师开课中 → 课堂号与当前开课课堂号一致 → 姓名在学生名单内 */
+        var gate = studentGate(id.room, id.nickname, "进入学生端");
+        if(gate){
+          send(res, 403, {ok: false, inClass: false, code: gate.code, error: gate.error});
           return;
         }
         /* 姓名不与设备绑定：同一姓名换设备（电脑→手机）也可直接进入，在线记录更新为最新设备 */
@@ -897,7 +945,8 @@ function handleApi(req, res, url){
     readBody(req).then(function(b){
       var id = identityOf(b);
       if(!id || id.role !== "student"){ send(res, 403, {ok: false, error: "仅学生端可签到"}); return; }
-      if(!classOpen(id.room)){ send(res, 403, {ok: false, error: "当前不在课堂时间内，暂不能签到"}); return; }
+      var inGate = studentGate(id.room, id.nickname, "签到");
+      if(inGate){ send(res, 403, {ok: false, code: inGate.code, error: inGate.error}); return; }
       var win = inAttWindow(db.attWindow, "in");
       if(!win.ok){
         send(res, 403, {ok: false, error: win.error || "当前不在教师开放的签到时段", window: db.attWindow});
@@ -929,7 +978,8 @@ function handleApi(req, res, url){
     readBody(req).then(function(b){
       var id = identityOf(b);
       if(!id || id.role !== "student"){ send(res, 403, {ok: false, error: "仅学生端可签退"}); return; }
-      if(!classOpen(id.room)){ send(res, 403, {ok: false, error: "当前不在课堂时间内，暂不能签退"}); return; }
+      var outGate = studentGate(id.room, id.nickname, "签退");
+      if(outGate){ send(res, 403, {ok: false, code: outGate.code, error: outGate.error}); return; }
       var win = inAttWindow(db.attWindow, "out");
       if(!win.ok){
         send(res, 403, {ok: false, error: win.error || "当前不在教师开放的签退时段", window: db.attWindow});
@@ -954,11 +1004,15 @@ function handleApi(req, res, url){
   /* 聚合增量同步：教师端一次请求拿全弹幕/题目/考勤变化，避免多次全量请求造成卡顿 */
   if(p === "/api/sync" && req.method === "GET"){
     var sRoom = q.get("room") || "ISAD-2026";
-    /* 学生端：非课堂期间不下发课堂数据，只通知「已结束/未开始」，学生端不能继续互动 */
-    if(q.get("role") === "student" && !classOpen(sRoom)){
-      send(res, 200, {ok: true, classActive: false, ended: !!(db.reports && db.reports[sRoom]),
-        danmaku: [], questions: [], dmMax: 0, attSeq: db.seq.attendance, attendance: null});
-      return;
+    /* 学生端：未开课 / 课堂号无老师开课 / 姓名不在名单，一律不下发课堂数据，只告知原因 */
+    if(q.get("role") === "student"){
+      var syncGate = studentGate(sRoom, q.get("name") || "", "参与课堂互动");
+      if(syncGate){
+        send(res, 200, {ok: true, classActive: false, code: syncGate.code, error: syncGate.error,
+          ended: !!(db.reports && db.reports[sRoom]),
+          danmaku: [], questions: [], dmMax: 0, attSeq: db.seq.attendance, attendance: null});
+        return;
+      }
     }
     /* 学生在线心跳：任一设备的活跃心跳都刷新在线记录（姓名不再与设备绑定） */
     if(q.get("role") === "student"){
@@ -968,10 +1022,10 @@ function handleApi(req, res, url){
         presence[presenceKey(sRoom, hbName)] = {deviceId: hbDev, role: "student", room: sRoom, nickname: hbName, lastSeen: Date.now()};
       }
     }
-    /* 教师端聚合轮询同时作为在线心跳：仅教师身份且携带有效令牌时续期 */
+    /* 教师端聚合轮询同时作为在线心跳：仅教师身份且携带有效令牌时续期，并记录当前开课课堂号 */
     if(q.get("role") === "teacher"){
       var syncTok = trim(q.get("token") || "");
-      if(syncTok && touchSession(syncTok)) persist();
+      if(syncTok && touchSession(syncTok)){ noteTeacherRoom(sRoom); persist(); }
     }
     var sDm = parseInt(q.get("sinceDm"), 10) || 0;
     var sQ = parseInt(q.get("sinceQ"), 10) || 0;

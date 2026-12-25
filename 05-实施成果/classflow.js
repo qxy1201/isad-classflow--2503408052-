@@ -1543,7 +1543,7 @@
       if(typeof cloud().clearIdentity === "function"){ try{ cloud().clearIdentity(); }catch(e){} }
       return;
     }
-    toast(d && d.ended ? "教师已结束课堂，互动已停止；可查看课堂报告" : "当前不在课堂时间内，课堂互动已停止", "warn");
+    toast(d && d.error ? d.error : (d && d.ended ? "教师已结束课堂，互动已停止；可查看课堂报告" : "当前不在课堂时间内，课堂互动已停止"), "warn");
     applyStudentEndedUI(!!(d && d.ended));
     refreshStudentReportBox();
   }
