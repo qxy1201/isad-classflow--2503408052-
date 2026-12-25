@@ -1758,8 +1758,7 @@
     }).catch(function(){});
   }
   function refreshTeacherList(){
-    var m = state.modal;
-    if(!m || m.hidden) return;
+    /* 教师端弹幕管理/已发布题目在课堂主页面里，不再依赖弹窗是否打开；容器不存在时下面的 byId 为空会安全跳过 */
     var box = byId("cfLiveDmList");
     if(box){
       cloud().fetchDanmaku(0, 100).then(function(rows){
@@ -1818,8 +1817,9 @@
       var el = byId(map[k]);
       if(el) el.hidden = (k !== t);
     });
-    if(state.modal && state.modal.querySelectorAll){
-      Array.prototype.forEach.call(state.modal.querySelectorAll("[data-qtype]"), function(b){
+    var scope = byId("cfLivePageBody") || state.modal;
+    if(scope && scope.querySelectorAll){
+      Array.prototype.forEach.call(scope.querySelectorAll("[data-qtype]"), function(b){
         if(b.classList) b.classList.toggle("active", b.getAttribute("data-qtype") === t);
       });
     }
@@ -2385,31 +2385,33 @@
     renderQuickMark();
     fetchAndRenderAttWindow();
     refreshReportBox();
-    var mb = state.modal.querySelector(".cf-modal-body");
+    /* 教师端内容在课堂主页面 #cfLivePageBody 内（不是已关闭的弹窗）：委托必须绑到这个容器；
+       用 onclick 赋值而非 addEventListener，重开面板时覆盖而不是叠加监听 */
+    var liveBody = byId("cfLivePageBody");
     var optBox = byId("cfQOpts");
     if(optBox) optBox.addEventListener("input", updateChoiceAnswer);
-    mb.addEventListener("click", function(e){
+    if(liveBody) liveBody.onclick = function(e){
       var t = e.target;
       if(!t || !t.closest) return;
       /* 用 closest 向上找：点到按钮里的 <small> 文案同样能切换题型 */
       var qt = t.closest("[data-qtype]");
-      if(qt && mb.contains(qt)){
+      if(qt && liveBody.contains(qt)){
         setQuestionType(qt.getAttribute("data-qtype"));
         return;
       }
       var hd = t.closest("[data-hide]");
-      if(hd && mb.contains(hd)){
+      if(hd && liveBody.contains(hd)){
         cloud().hideDanmaku(hd.getAttribute("data-hide")).then(function(){ toast("已隐藏该弹幕"); refreshTeacherList(); }).catch(function(err){ toast(err.message, "warn"); });
         return;
       }
       var wd = t.closest("[data-withdraw]");
-      if(wd && mb.contains(wd)){
+      if(wd && liveBody.contains(wd)){
         cloud().withdrawQuestion(wd.getAttribute("data-withdraw")).then(function(){ toast("题目已撤回"); refreshTeacherList(); }).catch(function(err){ toast(err.message, "warn"); });
         return;
       }
       var st = t.closest("[data-stats]");
-      if(st && mb.contains(st)) showStats(st.getAttribute("data-stats"));
-    });
+      if(st && liveBody.contains(st)) showStats(st.getAttribute("data-stats"));
+    };
   }
   function showStats(qid){
     Promise.all([cloud().fetchQuestions(0), cloud().fetchAnswers(qid)]).then(function(res){

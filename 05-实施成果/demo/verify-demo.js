@@ -49,6 +49,13 @@ ok("考勤统计与名单表格样式齐备", css.indexOf(".cf-att-stat") > -1 &
 const coreSrc = fs.readFileSync(path.join(ROOT, "05-实施成果/classflow.js"), "utf8");
 ok("教师端先选题型再按类型出表单", coreSrc.indexOf('data-qtype="choice"') > -1 && coreSrc.indexOf("cfQFormChoice") > -1 && coreSrc.indexOf("cfQFormJudge") > -1 && coreSrc.indexOf("cfQFormSubjective") > -1 && coreSrc.indexOf('id="cfQOpt') > -1);
 ok("题型卡片点击兼容点到按钮内小字（closest 向上匹配，不只用 target.matches）", coreSrc.indexOf('closest("[data-qtype]")') > -1 && coreSrc.indexOf('e.target.matches("[data-qtype]")') === -1 && coreSrc.indexOf('t.matches("[data-qtype]")') === -1);
+ok("教师端事件委托绑在课堂主页面容器而非已关闭的弹窗", coreSrc.indexOf('var liveBody = byId("cfLivePageBody");') > -1 && coreSrc.indexOf("liveBody.onclick = function(e)") > -1 && coreSrc.indexOf("liveBody.contains(qt)") > -1 && coreSrc.indexOf('var scope = byId("cfLivePageBody") || state.modal;') > -1);
+{
+  const tlStart = coreSrc.indexOf("function refreshTeacherList(");
+  const tlEnd = coreSrc.indexOf("function parseOptions(");
+  const tlSrc = (tlStart > -1 && tlEnd > tlStart) ? coreSrc.slice(tlStart, tlEnd) : "";
+  ok("教师端弹幕管理/已发布题目刷新不再被隐藏弹窗拦截", tlSrc.length > 0 && tlSrc.indexOf("m.hidden") === -1 && tlSrc.indexOf("cfLiveDmList") > -1 && tlSrc.indexOf("cfLiveQuestionList") > -1);
+}
 ok("主观题学生端有题干与文字作答区", coreSrc.indexOf("cfSubjAnswer") > -1 && coreSrc.indexOf("submitSubjective") > -1);
 ok("题型卡片与主观题作答区样式齐备", css.indexOf(".cf-qtypes") > -1 && css.indexOf(".cf-q-textarea") > -1);
 

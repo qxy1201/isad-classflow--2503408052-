@@ -5,6 +5,24 @@
 
 ---
 
+## [1.13.3-w16] - 2026-12-25 — 修复：教师端事件委托绑错容器、弹幕管理与已发布题目列表被隐藏弹窗拦截
+
+发布前复查「还有没有同类问题」时发现两处比题型卡片更根本的缺陷：教师端早已从弹窗迁到课堂主页面（`#cfLivePageBody`），但 `openTeacherPanel` 仍把点击委托绑在已关闭弹窗的 `.cf-modal-body` 上，`setQuestionType` 也只在旧弹窗内找按钮切 active，`refreshTeacherList` 开头还保留 `if(!state.modal || state.modal.hidden) return;`。结果：教师端题型卡片（判断题/主观题）无点击处理，且「弹幕管理」「已发布题目」两个列表在课堂主页面一直停在"加载中…"、定时刷新也被拦下。
+
+### 改动文件
+
+| 文件 | 改动类型 | 改动原因 |
+| --- | --- | --- |
+| `05-实施成果/classflow.js` | 修改 | ① `openTeacherPanel` 的点击委托改绑 `byId("cfLivePageBody").onclick`（赋值覆盖，避免重开面板叠加监听），处理 `[data-qtype]/[data-hide]/[data-withdraw]/[data-stats]`；② `setQuestionType` 的 active 查找范围改为 `byId("cfLivePageBody") \|\| state.modal`；③ `refreshTeacherList` 去掉仅对弹窗有效的 `m.hidden` 拦截（容器不存在时 byId 为空安全跳过）。 |
+| `05-实施成果/demo/verify-demo.js` | 修改 | 新增两条断言：委托绑在 `#cfLivePageBody` 且用 `liveBody.onclick`、`liveBody.contains`；`refreshTeacherList` 函数体内无 `m.hidden` 且含两个列表容器；断言 147→149。 |
+| `04-详细设计.md` / `06-测试报告.md` / `07-部署交付.md` / `08-AI交互过程证明.md` | 修改 | 同步断言数字（149/149）、版本号 [1.13.3-w16]、D8 I-37 与 §5.25。 |
+
+### 验证
+
+- `npm test` → 7/7 组通过（`verify-demo.js` 149/149、`verify-lan.js` 203/203）。
+
+---
+
 ## [1.13.2-w16] - 2026-12-25 — 修复：教师端判断题 / 主观题题型卡片点不动
 
 用户反馈「教师端的判断题和主观题好像点不了」。根因：教师端题型切换监听用 `e.target.matches("[data-qtype]")`，点击按钮内部的 `<small>` 说明文字（如「正确 / 错误」）时事件目标是 small 而非按钮本身，判定不通过、无任何反应；选择题因为用户多点在按钮标题文字上才显得正常。
