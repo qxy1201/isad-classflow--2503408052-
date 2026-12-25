@@ -284,7 +284,8 @@ body.cf-live-active .cf-dock{display:none}
 .cf-live-page-brand small{font-weight:400;color:var(--ink-3);font-size:12px}
 .cf-live-page-body{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:16px 18px;box-shadow:0 10px 30px rgba(15,23,42,.07)}
 .cf-live-page-body .cf-live-head{margin-bottom:12px}
-.cf-danmaku{z-index:100}
+.cf-danmaku{z-index:10000}
+body:not(.cf-live-active) .cf-danmaku{display:none}
 
 /* ---- 教师发布签到/签退时段 ---- */
 .cf-win-box{border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#fbfcfe;margin-bottom:10px;display:flex;flex-direction:column;gap:8px;font-size:12.5px}
@@ -303,3 +304,36 @@ body.cf-live-active .cf-dock{display:none}
 .cf-my-item b{font-weight:600}
 .cf-my-item small{color:var(--ink-3);font-size:11px;margin-left:auto}
 .cf-q-done{padding:10px 12px;border-radius:8px;background:var(--ok-soft);color:var(--ok);font-size:13px;font-weight:600;word-break:break-word;white-space:pre-wrap}
+
+/* ---- 课堂报告（每节课正确率统计） ---- */
+.cf-rpt-box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fbfcfe;margin-bottom:10px}
+.cf-rpt-status{font-size:12.5px;color:var(--ink-2);line-height:1.7}
+.cf-rpt-status b{color:var(--ink)}
+.cf-rpt-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.cf-rpt-actions .cf-btn{padding:6px 11px;font-size:12px}
+.cf-rpt-live{color:#b45309;font-weight:600}
+.cf-rpt-ended{color:#15803d;font-weight:600}
+.cf-rpt-meta{font-size:12.5px;color:var(--ink-2);margin-bottom:8px}
+.cf-rpt-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin:6px 0 10px}
+.cf-rpt-card{border:1px solid var(--line);border-radius:9px;padding:7px 9px;background:#f8fafc;display:flex;flex-direction:column;gap:2px}
+.cf-rpt-card small{font-size:11px;color:var(--ink-3)}
+.cf-rpt-card b{font-size:17px;color:var(--brand)}
+.cf-rpt-table-wrap{max-width:100%;overflow:auto;border:1px solid var(--line);border-radius:9px;margin-bottom:10px}
+.cf-rpt-table{width:100%;border-collapse:collapse;font-size:12px}
+.cf-rpt-table th,.cf-rpt-table td{padding:6px 7px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.cf-rpt-table th{background:#f1f5f9;font-weight:600;color:var(--ink-2);white-space:nowrap}
+.cf-rpt-table tr:last-child td{border-bottom:none}
+.cf-rpt-stem{min-width:160px;max-width:260px;word-break:break-word}
+.cf-rpt-dist{min-width:150px;color:var(--ink-2)}
+.cf-rpt-me{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin:6px 0 10px}
+.cf-rpt-me>div{border:1px solid var(--line);border-radius:9px;padding:7px 9px;background:var(--ok-soft);display:flex;flex-direction:column;gap:2px}
+.cf-rpt-me small{font-size:11px;color:var(--ink-3)}
+.cf-rpt-me b{font-size:16px;color:var(--ok)}
+.cf-rpt-q{border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin-bottom:7px;background:#fbfcfe}
+.cf-rpt-q-head{display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:3px}
+.cf-rpt-q-head b{font-weight:600}
+.cf-rpt-badge{margin-left:auto;font-size:11px;padding:1px 7px;border-radius:999px;background:#eef2ff;color:#3730a3;white-space:nowrap}
+.cf-rpt-q-line{font-size:12px;color:var(--ink-2);line-height:1.75;word-break:break-word}
+.cf-rpt-right{color:#15803d;font-weight:600}
+.cf-rpt-wrong{color:#b91c1c;font-weight:600}
+.cf-rpt-none{color:#b45309}

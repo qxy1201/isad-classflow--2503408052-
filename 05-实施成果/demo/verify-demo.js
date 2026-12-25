@@ -200,6 +200,10 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("首页支持教师凭令牌或原设备恢复教师端", html.indexOf("恢复教师端") > -1 && html.indexOf("canResumeTeacher") > -1 && html.indexOf("resumeTeacher") > -1);
   ok("首页对非原设备给出可读提示而非弹窗死锁", html.indexOf("刷新课堂状态") > -1 && html.indexOf("已有教师在线且本设备不是原教师设备") > -1);
   ok("核心脚本采用单路聚合增量同步", core.indexOf("C.sync(") > -1 && core.indexOf("cf-danmaku-item ") > -1);
+  ok("弹幕单次飘过不循环播放", core.indexOf("SEEDS[Math.floor") === -1 && core.indexOf("state.danmakuTimer = setInterval") === -1 && core.indexOf("同一弹幕只飘一次") > -1 && core.indexOf("function hideDanmakuLayer") > -1);
+  ok("弹幕仅进入课堂主页面后显示、登录页不显示", core.indexOf('body.classList.add("cf-live-active")') > -1 && core.indexOf("ensureDanmakuLayer()") > -1 && core.indexOf("firstTick") > -1 && css.indexOf("body:not(.cf-live-active) .cf-danmaku") > -1);
+  ok("课堂报告界面与接口齐备（教师端详细/学生端投影）", core.indexOf("function renderTeacherReport(") > -1 && core.indexOf("function renderStudentReport(") > -1 && core.indexOf("function openReportModal(") > -1 && core.indexOf("endClass") > -1 && core.indexOf("每题正确率") > -1 && css.indexOf(".cf-rpt-table") > -1);
+  ok("学生每条弹幕颜色不同（按消息 id 轮换六色）", core.indexOf("function dmColorFor(") > -1 && core.indexOf("shoot(r.content, r.nickname, r.id)") > -1 && core.indexOf("shoot(text, me && me.nickname, dmId)") > -1);
 
   await C2.setIdentity("student", "ISAD-2026", "签到同学");
   const dev = C2.getDeviceId();
@@ -212,8 +216,42 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("单机模式学生签退成功", ar.ok === true);
   ar = await C2.fetchAttendance();
   ok("单机模式考勤统计可读", ar.count.in === 0 && ar.count.out === 1 && !!ar.signedOut[0].outTime);
+  ar = await C2.checkIn("签到同学");
+  ok("单机模式签退后不能重复签到（防止反复签到签退）", ar.ok === false && ar.repeated === true && /不能重复签到/.test(ar.error));
+  const attAfter = await C2.fetchAttendance();
+  ok("单机模式重复签到被拒后考勤计数不变", attAfter.count.in === 0 && attAfter.count.out === 1 && attAfter.count.total === 1);
   const sy = await C2.sync({dm: 0, q: 0, att: 0});
   ok("单机模式聚合同步接口可用", sy.ok === true && typeof sy.attSeq === "number");
+
+  /* 单机模式课堂报告：每题正确率、结束固化、学生端投影 */
+  C.setIdentity("teacher", "ISAD-2026", "演示教师");
+  const rpQ = await C.publishQuestion({type: "choice", stem: "报告统计题", options: ["对项", "错项"], answer_index: 0, explanation: "解析"});
+  const rpId = rpQ[0].id;
+  C.setIdentity("student", "ISAD-2026", "演示同学");
+  await C.submitAnswer(rpId, 0);
+  C.setIdentity("student", "ISAD-2026", "答错同学");
+  await C.submitAnswer(rpId, 1);
+  C.setIdentity("student", "ISAD-2026", "演示同学");
+  let rr = await C.fetchReport("ISAD-2026", "演示同学");
+  ok("单机模式未结束课堂学生看不到报告", rr.ok === true && rr.ended === false && !rr.report);
+  let endErr = "";
+  try { await C.endClass("ISAD-2026"); } catch(e){ endErr = e.message; }
+  ok("单机模式仅教师可结束课堂", /仅教师/.test(endErr));
+  C.setIdentity("teacher", "ISAD-2026", "演示教师");
+  rr = await C.fetchReport("ISAD-2026");
+  ok("单机模式教师实时报告统计每题正确率", rr.ok === true && rr.ended === false && rr.report &&
+    rr.report.summary.objectiveResponses === 2 && rr.report.summary.correctResponses === 1 &&
+    rr.report.summary.overallAccuracy === 50 && rr.report.questions[0].accuracy === 50 &&
+    rr.report.students.some(function(st){ return st.name === "演示同学" && st.accuracy === 100; }));
+  const ended = await C.endClass("ISAD-2026");
+  ok("单机模式结束课堂生成报告", ended.ok === true && ended.ended === true && ended.report.summary.totalQuestions === 1);
+  C.setIdentity("student", "ISAD-2026", "演示同学");
+  rr = await C.fetchReport("ISAD-2026", "演示同学");
+  ok("单机模式学生端结束可看报告投影", rr.ended === true && rr.report.me.accuracy === 100 && rr.report.questions[0].myAnswer.correct === true && rr.report.students === undefined);
+  C.setIdentity("teacher", "ISAD-2026", "演示教师");
+  await C.reopenClass("ISAD-2026");
+  const sy2 = await C.sync({dm: 0, q: 0, att: 0});
+  ok("单机模式重新开放课堂", sy2.ended === false && typeof sy2.dmMax === "number");
 
   console.log("\n演示页自检结果：" + pass + " 通过 / " + fail + " 失败");
   process.exit(fail ? 1 : 0);

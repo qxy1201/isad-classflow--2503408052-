@@ -179,6 +179,10 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     ok("学生签退成功", r.json.ok === true && r.json.count.in === 1 && r.json.count.out === 1);
     r = await req("POST", "/api/attendance/in", {identity: student, deviceId: devA, nickname: "换名同学"});
     ok("签退后同设备仍不能换姓名再签到", r.status === 403 && r.json.boundName === "测试同学");
+    r = await req("POST", "/api/attendance/in", {identity: student, deviceId: devA, nickname: "测试同学"});
+    ok("签退后同设备同名也不能重复签到（防止反复签到签退）", r.status === 403 && r.json.ok === false && r.json.repeated === true && /不能重复签到/.test(r.json.error));
+    r = await req("GET", "/api/attendance?room=ISAD-2026");
+    ok("重复签到被拒后考勤计数不变", r.json.count.in === 1 && r.json.count.out === 1 && r.json.count.total === 2);
     r = await req("GET", "/api/attendance?room=ISAD-2026");
     ok("教师端可读取签到人数、名单与时间", r.json.count.in === 1 && r.json.count.out === 1 &&
       r.json.signedIn.length === 1 && !!r.json.signedIn[0].inTime &&
@@ -232,6 +236,52 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
       r.json.every(function(x){ return x.display_name === student.nickname; }) &&
       r.json.some(function(x){ return x.text === "我的文字作答"; }));
 
+    /* 每节课答题正确率与课堂报告（结束固化 / 学生端投影） */
+    r = await req("GET", "/api/questions?room=ISAD-2026&since=0");
+    const qsReport = r.json || [];
+    const chQ = qsReport.filter(function(q){ return q.stem === "三选项题"; })[0];
+    const jdQ = qsReport.filter(function(q){ return q.stem === "判断题"; })[0];
+    await req("POST", "/api/answers", {identity: student, question_id: chQ.id, choice: 2});
+    await req("POST", "/api/answers", {identity: student, question_id: jdQ.id, choice: 0});
+    r = await req("GET", "/api/report?room=ISAD-2026");
+    ok("课堂未结束时非教师读不到报告", r.status === 200 && r.json.ok === true && r.json.ended === false && !r.json.report);
+    r = await req("GET", "/api/report?room=ISAD-2026&token=" + encodeURIComponent(resumedToken));
+    ok("教师可查看实时课堂报告与每题正确率", r.status === 200 && r.json.ok === true && r.json.ended === false && r.json.report &&
+      r.json.report.summary.totalQuestions === 3 &&
+      r.json.report.summary.objectiveQuestions === 2 &&
+      r.json.report.summary.subjectiveQuestions === 1 &&
+      r.json.report.summary.objectiveResponses === 2 &&
+      r.json.report.summary.correctResponses === 1 &&
+      r.json.report.summary.overallAccuracy === 50 &&
+      r.json.report.summary.avgQuestionAccuracy === 50);
+    const repQs = r.json.report.questions;
+    ok("报告按题给出正确率与错答/未作答名单", repQs.length === 3 &&
+      repQs.some(function(q){ return q.stem === "三选项题" && q.accuracy === 100 && q.correct === 1 && q.answered === 1; }) &&
+      repQs.some(function(q){ return q.stem === "判断题" && q.accuracy === 0 && q.correct === 0 && q.wrongNames.indexOf("测试同学") > -1; }) &&
+      repQs.some(function(q){ return q.type === "subjective" && q.accuracy === null && q.answers.some(function(a){ return a.text === "我的文字作答"; }); }));
+    ok("报告含学生个人正确率与考勤统计", Array.isArray(r.json.report.students) &&
+      r.json.report.students.some(function(st){ return st.name === "测试同学" && st.answered >= 2 && st.accuracy === 50 && st.subjective === 1; }) &&
+      r.json.report.students.some(function(st){ return st.name === "瞿欣媛"; }));
+    r = await req("POST", "/api/report/end", {room: "ISAD-2026"});
+    ok("非教师不能结束课堂生成报告", r.status === 403);
+    r = await req("POST", "/api/report/end", {room: "ISAD-2026", token: resumedToken, by: "测试教师"});
+    ok("教师结束课堂并固化课堂报告", r.status === 200 && r.json.ok === true && r.json.ended === true && !!r.json.endedAt && r.json.report.summary.totalQuestions === 3);
+    r = await req("GET", "/api/sync?room=ISAD-2026&sinceDm=0&sinceQ=0&sinceAtt=0");
+    ok("结束后聚合同步返回 ended 与弹幕游标", r.json.ended === true && typeof r.json.dmMax === "number");
+    r = await req("GET", "/api/report?room=ISAD-2026&name=" + encodeURIComponent(student.nickname));
+    ok("学生端结束后可看课堂报告投影", r.status === 200 && r.json.ended === true && r.json.report &&
+      r.json.report.me && r.json.report.me.accuracy === 50 && r.json.report.me.correct === 1 &&
+      r.json.report.summary.overallAccuracy === 50 &&
+      r.json.report.questions.length === 3 &&
+      r.json.report.questions.some(function(q){ return q.myAnswer && q.myAnswer.correct === true; }) &&
+      r.json.report.students === undefined &&
+      r.json.report.questions.every(function(q){ return q.answers === undefined && Array.isArray(q.distribution); }));
+    ok("学生端投影不泄露其他学生姓名", r.text.indexOf("瞿欣媛") === -1 && r.text.indexOf("答错") === -1);
+    r = await req("POST", "/api/report/reopen", {room: "ISAD-2026", token: resumedToken});
+    ok("教师可重新开放课堂", r.status === 200 && r.json.ok === true && r.json.ended === false);
+    r = await req("GET", "/api/report?room=ISAD-2026&name=" + encodeURIComponent(student.nickname));
+    ok("重新开放后学生端不再返回报告", r.json.ended === false && !r.json.report);
+
     r = await req("POST", "/api/reset", {});
     ok("重置接口清空数据", r.json.ok === true);
     r = await req("GET", "/api/danmaku?room=ISAD-2026&since=0");
@@ -249,7 +299,8 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
       "sendDanmaku","fetchDanmaku","hideDanmaku","publishQuestion","fetchQuestions",
       "withdrawQuestion","submitAnswer","fetchAnswers","poll","clearAll",
       "enterRoom","leaveRoom","fetchAttendanceWindow","saveAttendanceWindow","fetchMyAnswers",
-      "canResumeTeacher","resumeTeacher","sync","hasTeacherSession"
+      "canResumeTeacher","resumeTeacher","sync","hasTeacherSession",
+      "fetchReport","endClass","reopenClass"
     ].forEach(function(m){ ok("接口齐备: " + m, typeof L[m] === "function"); });
 
     console.log("\n局域网端到端测试结果：" + pass + " 通过 / " + fail + " 失败");

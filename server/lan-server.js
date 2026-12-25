@@ -32,7 +32,7 @@ function emptyDb(){
     seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0},
     code: null, usedCodes: [], sessions: [], teacherDevices: [], roster: null,
     attendance: {}, deviceNames: {}, attendanceLog: [],
-    attWindow: null
+    attWindow: null, reports: {}
   };
 }
 
@@ -111,6 +111,168 @@ function attendanceSnapshot(room){
     count: {in: signedIn.length, out: signedOut.length, total: signedIn.length + signedOut.length},
     log: db.attendanceLog.filter(function(x){ return x.room === r; }).slice(-200).reverse(),
     seq: db.seq.attendance
+  };
+}
+
+function roundPct(n, d){ return d > 0 ? Math.round(n * 100 / d) : null; }
+function rosterStudents(){
+  var out = [];
+  try {
+    var obj = typeof db.roster === "string" ? JSON.parse(db.roster) : db.roster;
+    if(obj && Array.isArray(obj["学生"])) out = obj["学生"];
+  } catch(e){}
+  return out;
+}
+function reportOptionTexts(q){
+  if((q.type || "choice") === "judge") return ["正确", "错误"];
+  if((q.type || "choice") === "subjective") return [];
+  try { var a = JSON.parse(q.options || "[]"); return Array.isArray(a) ? a : []; } catch(e){ return []; }
+}
+function reportChoiceLabel(q, opts, choice){
+  var type = q.type || "choice";
+  if(type === "subjective") return "";
+  if(type === "judge") return opts[choice] || (choice === 0 ? "正确" : choice === 1 ? "错误" : "—");
+  return ("ABCDE"[choice] || "?") + ". " + (opts[choice] || "");
+}
+/* 课堂报告：仅统计已发布题目；同一学生对同一题多次提交取最后一次；选项/判断题按 answer_index 判正确 */
+function buildReport(room){
+  var r = trim(room) || "ISAD-2026";
+  var roster = rosterStudents();
+  var qs = db.questions.filter(function(q){ return q.room === r && q.published !== false; }).sort(function(a, b){ return a.id - b.id; });
+  var latest = {};
+  db.answers.filter(function(a){ return a.room === r; }).sort(function(a, b){ return a.id - b.id; }).forEach(function(a){
+    var k = String(a.question_id);
+    if(!latest[k]) latest[k] = {};
+    latest[k][a.display_name] = a;
+  });
+  var studentMap = {};
+  function ensure(name, info){
+    name = trim(name);
+    if(!name) return null;
+    if(!studentMap[name]){
+      studentMap[name] = {name: name, studentNo: "", major: "", rosterStatus: "", answered: 0, objectiveAnswered: 0, correct: 0, accuracy: null, subjective: 0, danmaku: 0, attendance: "未签到", inTime: "", outTime: ""};
+    }
+    if(info){
+      if(info["学号"]) studentMap[name].studentNo = trim(info["学号"]);
+      if(info["专业"]) studentMap[name].major = trim(info["专业"]);
+      if(info["状态"]) studentMap[name].rosterStatus = trim(info["状态"]);
+    }
+    return studentMap[name];
+  }
+  roster.forEach(function(st){ ensure(st["姓名"], st); });
+  var att = attendanceSnapshot(r);
+  att.signedIn.forEach(function(a){
+    var st = ensure(a.nickname);
+    if(st){ st.attendance = "已签到"; st.inTime = a.inTime || ""; }
+  });
+  att.signedOut.forEach(function(a){
+    var st = ensure(a.nickname);
+    if(st){ st.attendance = "已签退"; if(a.inTime) st.inTime = a.inTime; st.outTime = a.outTime || ""; }
+  });
+  var dm = db.danmaku.filter(function(x){ return x.room === r; });
+  dm.forEach(function(x){ var st = ensure(x.nickname); if(st) st.danmaku++; });
+
+  var questions = qs.map(function(q){
+    var type = q.type || "choice";
+    var opts = reportOptionTexts(q);
+    var objective = type !== "subjective";
+    var rowsMap = latest[String(q.id)] || {};
+    var rows = Object.keys(rowsMap).map(function(name){
+      var a = rowsMap[name];
+      var correct = objective ? (Number(a.choice) === Number(q.answer_index)) : null;
+      return {name: name, choice: a.choice, choiceLabel: reportChoiceLabel(q, opts, a.choice), correct: correct, text: a.text || "", created_at: a.created_at || ""};
+    }).sort(function(a, b){ return a.name.localeCompare(b.name, "zh-CN"); });
+    var correctCount = objective ? rows.filter(function(x){ return x.correct; }).length : null;
+    var counts = objective ? opts.map(function(){ return 0; }) : [];
+    if(objective) rows.forEach(function(x){ if(x.choice >= 0 && x.choice < counts.length) counts[x.choice]++; });
+    var answeredNames = {};
+    rows.forEach(function(x){
+      answeredNames[x.name] = true;
+      var st = ensure(x.name);
+      if(st){
+        st.answered++;
+        if(objective){ st.objectiveAnswered++; if(x.correct) st.correct++; }
+        else st.subjective++;
+      }
+    });
+    var unanswered = roster.map(function(st){ return trim(st["姓名"]); }).filter(function(n){ return n && !answeredNames[n]; });
+    return {
+      id: q.id, type: type, stem: q.stem, options: opts, answerIndex: q.answer_index,
+      answerLabel: objective ? (type === "judge" ? (opts[q.answer_index] || "") : (("ABCDE"[q.answer_index] || "?") + ". " + (opts[q.answer_index] || ""))) : "",
+      explanation: q.explanation || "", published: !!q.published,
+      answered: rows.length, correct: correctCount,
+      accuracy: objective ? roundPct(correctCount, rows.length) : null,
+      distribution: objective ? opts.map(function(o, i){
+        return {label: type === "judge" ? o : ("ABCDE"[i] || String(i + 1)), text: o, count: counts[i], ratio: roundPct(counts[i], rows.length)};
+      }) : [],
+      wrongNames: objective ? rows.filter(function(x){ return !x.correct; }).map(function(x){ return x.name; }) : [],
+      unansweredNames: unanswered,
+      answers: rows
+    };
+  });
+
+  var students = Object.keys(studentMap).map(function(k){
+    var st = studentMap[k];
+    st.accuracy = st.objectiveAnswered ? roundPct(st.correct, st.objectiveAnswered) : null;
+    return st;
+  }).sort(function(a, b){ if(b.correct !== a.correct) return b.correct - a.correct; return a.name.localeCompare(b.name, "zh-CN"); });
+
+  var objectiveQs = questions.filter(function(q){ return q.type !== "subjective"; });
+  var objectiveResponses = 0, correctResponses = 0;
+  questions.forEach(function(q){
+    if(q.type !== "subjective"){ objectiveResponses += q.answered; correctResponses += q.correct; }
+  });
+  var accList = objectiveQs.filter(function(q){ return q.accuracy !== null; }).map(function(q){ return q.accuracy; });
+  var avgQAcc = accList.length ? Math.round(accList.reduce(function(a, b){ return a + b; }, 0) / accList.length) : null;
+  var participants = {}, dmNicks = {};
+  questions.forEach(function(q){ q.answers.forEach(function(a){ participants[a.name] = true; }); });
+  dm.forEach(function(x){ dmNicks[x.nickname] = true; });
+  return {
+    room: r, generatedAt: nowIso(),
+    summary: {
+      totalQuestions: questions.length,
+      objectiveQuestions: objectiveQs.length,
+      subjectiveQuestions: questions.length - objectiveQs.length,
+      answeredQuestions: questions.filter(function(q){ return q.answered > 0; }).length,
+      objectiveResponses: objectiveResponses,
+      correctResponses: correctResponses,
+      overallAccuracy: roundPct(correctResponses, objectiveResponses),
+      avgQuestionAccuracy: avgQAcc,
+      rosterCount: roster.length,
+      participantsAnswered: Object.keys(participants).length,
+      participantsDanmaku: Object.keys(dmNicks).length,
+      totalDanmaku: dm.length,
+      visibleDanmaku: dm.filter(function(x){ return x.visible !== false; }).length,
+      attendanceIn: att.count.in,
+      attendanceOut: att.count.out
+    },
+    questions: questions,
+    students: students,
+    danmaku: {total: dm.length, visible: dm.filter(function(x){ return x.visible !== false; }).length, participants: Object.keys(dmNicks).length}
+  };
+}
+/* 学生端投影：只保留班级汇总、题目正确率与解析、自己的作答，不暴露他人姓名/答卷 */
+function studentReport(full, name){
+  var nm = trim(name);
+  var mine = (full.students || []).filter(function(st){ return st.name === nm; })[0] || null;
+  var qs = (full.questions || []).map(function(q){
+    var my = null;
+    (q.answers || []).forEach(function(a){ if(a.name === nm) my = a; });
+    return {
+      id: q.id, type: q.type, stem: q.stem, options: q.options,
+      answerIndex: q.answerIndex, answerLabel: q.answerLabel, explanation: q.explanation,
+      answered: q.answered, accuracy: q.accuracy, distribution: q.distribution,
+      myAnswer: my ? {choice: my.choice, choiceLabel: my.choiceLabel, correct: my.correct, text: my.text, created_at: my.created_at} : null
+    };
+  });
+  var me = mine ? {
+    name: mine.name, answered: mine.answered, objectiveAnswered: mine.objectiveAnswered,
+    correct: mine.correct, accuracy: mine.accuracy, subjective: mine.subjective,
+    danmaku: mine.danmaku, attendance: mine.attendance, inTime: mine.inTime, outTime: mine.outTime
+  } : {name: nm, answered: 0, objectiveAnswered: 0, correct: 0, accuracy: null, subjective: 0, danmaku: 0, attendance: "未签到", inTime: "", outTime: ""};
+  return {
+    room: full.room, generatedAt: full.generatedAt, endedAt: full.endedAt || "",
+    summary: full.summary, questions: qs, me: me
   };
 }
 
@@ -494,6 +656,8 @@ function handleApi(req, res, url){
       }
       var existing = db.attendance[deviceId];
       if(existing){ send(res, 200, {ok: true, already: true, record: existing, count: attendanceSnapshot(id.room).count}); return; }
+      var alreadyOut = db.attendanceLog.some(function(x){ return x.deviceId === deviceId && x.action === "out"; });
+      if(alreadyOut){ send(res, 403, {ok: false, error: "本设备已完成签到与签退，本节课不能重复签到", repeated: true}); return; }
       var rec = {deviceId: deviceId, nickname: nickname, room: id.room, inTime: nowIso(), ts: Date.now()};
       db.deviceNames[deviceId] = nickname;
       db.attendance[deviceId] = rec;
@@ -551,11 +715,59 @@ function handleApi(req, res, url){
     var qRows = db.questions.filter(function(r){ return r.room === sRoom && r.published && r.id > sQ; })
       .sort(function(a, b){ return a.id - b.id; }).slice(0, 100)
       .map(function(r){ return {id: r.id, room: r.room, type: r.type || "choice", stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; });
+    var dmMax = 0;
+    db.danmaku.forEach(function(r){ if(r.room === sRoom && r.id > dmMax) dmMax = r.id; });
     send(res, 200, {
-      ok: true, danmaku: dmRows, questions: qRows,
+      ok: true, danmaku: dmRows, questions: qRows, dmMax: dmMax,
+      ended: !!(db.reports && db.reports[sRoom]),
       attSeq: db.seq.attendance,
       attendance: sAtt < db.seq.attendance ? attendanceSnapshot(sRoom) : null
     });
+    return;
+  }
+  /* 课堂报告：教师端详细报告（需教师令牌），学生端在课堂结束后只看本人投影 */
+  if(p === "/api/report" && req.method === "GET"){
+    var rpRoom = q.get("room") || "ISAD-2026";
+    var rpToken = trim(q.get("token") || "");
+    var savedRecord = db.reports ? db.reports[rpRoom] : null;
+    if(validTeacherToken(rpToken)){
+      send(res, 200, {ok: true, ended: !!savedRecord, endedAt: savedRecord ? savedRecord.ended_at : "",
+        report: savedRecord ? savedRecord.report : buildReport(rpRoom)});
+      return;
+    }
+    if(savedRecord){
+      send(res, 200, {ok: true, ended: true, endedAt: savedRecord.ended_at, report: studentReport(savedRecord.report, q.get("name") || "")});
+    } else {
+      send(res, 200, {ok: true, ended: false});
+    }
+    return;
+  }
+  if(p === "/api/report/end" && req.method === "POST"){
+    readBody(req).then(function(b){
+      if(!validTeacherToken(b.token || b.teacherToken)){
+        send(res, 403, {ok: false, error: "仅教师端可结束课堂并生成报告"}); return;
+      }
+      var erRoom = trim(b.room) || "ISAD-2026";
+      var report = buildReport(erRoom);
+      report.endedAt = nowIso();
+      report.endedBy = trim(b.by || "");
+      if(!db.reports) db.reports = {};
+      db.reports[erRoom] = {ended_at: report.endedAt, ended_by: report.endedBy, report: report};
+      persist();
+      send(res, 200, {ok: true, ended: true, endedAt: report.endedAt, report: report});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
+    return;
+  }
+  if(p === "/api/report/reopen" && req.method === "POST"){
+    readBody(req).then(function(b){
+      if(!validTeacherToken(b.token || b.teacherToken)){
+        send(res, 403, {ok: false, error: "仅教师端可重新开放课堂"}); return;
+      }
+      var roRoom = trim(b.room) || "ISAD-2026";
+      if(db.reports) delete db.reports[roRoom];
+      persist();
+      send(res, 200, {ok: true, ended: false});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
     return;
   }
   if(p === "/api/reset" && req.method === "POST"){

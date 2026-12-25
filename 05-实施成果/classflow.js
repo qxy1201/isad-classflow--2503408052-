@@ -778,6 +778,25 @@
         }).catch(function(err){ toast(err.message, "warn"); });
       }
       else if(a === "liveSend") sendLive();
+      else if(a === "viewReport") openReportModal();
+      else if(a === "endClass"){
+        if(!cloud() || typeof cloud().endClass !== "function"){ toast("当前模式不支持结束课堂", "warn"); return; }
+        var idE = liveIdentity();
+        if(!idE || idE.role !== "teacher"){ toast("仅教师端可结束课堂", "warn"); return; }
+        cloud().endClass(idE.room).then(function(){
+          toast("课堂已结束，课堂报告已生成，学生端可查看");
+          refreshReportBox();
+        }).catch(function(err){ toast((err && err.message) || "结束课堂失败", "warn"); });
+      }
+      else if(a === "reopenClass"){
+        if(!cloud() || typeof cloud().reopenClass !== "function"){ toast("当前模式不支持重新开放课堂", "warn"); return; }
+        var idR = liveIdentity();
+        if(!idR || idR.role !== "teacher"){ toast("仅教师端可重新开放课堂", "warn"); return; }
+        cloud().reopenClass(idR.room).then(function(){
+          toast("课堂已重新开放");
+          refreshReportBox();
+        }).catch(function(err){ toast((err && err.message) || "操作失败", "warn"); });
+      }
       else if(a === "checkIn"){
         if(!cloud() || typeof cloud().checkIn !== "function"){ toast("当前模式不支持签到", "warn"); return; }
         var me = liveIdentity();
@@ -793,8 +812,9 @@
         cloud().checkOut().then(function(r){
           if(!r.ok){ toast(r.error || "签退失败", "warn"); return; }
           state.live.checkedIn = false;
-          setStudentAttStatus("已签退 · " + fmtTime(r.record.outTime));
-          toast("签退成功");
+          state.live.checkedOut = true;
+          setStudentAttStatus("已签退 · " + fmtTime(r.record.outTime) + "（本节课签到签退已完成）");
+          toast("签退成功，本节课不可重复签到");
         }).catch(function(err){ toast(err.message || "签退失败", "warn"); });
       }
       else if(a === "liveBack") openTeacherPanel(liveIdentity());
@@ -885,6 +905,7 @@
     byId("cfLivePageMeta").textContent = meta || "";
     byId("cfLivePageBody").innerHTML = bodyHtml;
     document.body.classList.add("cf-live-active");
+    ensureDanmakuLayer();
     window.scrollTo(0, 0);
     syncFloatChip();
     return p;
@@ -893,6 +914,7 @@
     var p = byId("cfLivePage");
     if(p) p.hidden = true;
     document.body.classList.remove("cf-live-active");
+    hideDanmakuLayer();
     syncFloatChip();
   }
   function ensureFloatChip(){
@@ -1394,11 +1416,15 @@
   }
   function applyDmDelta(id, rows){
     if(!rows || !rows.length) return false;
+    var changed = false;
+    var inLive = !!(document.body && document.body.classList && document.body.classList.contains("cf-live-active"));
     rows.forEach(function(r){
+      if(r.id <= state.live.lastDm) return; /* 同一弹幕只飘一次，不重复播放 */
+      changed = true;
       state.live.lastDm = Math.max(state.live.lastDm, r.id);
-      if(r.visible !== false && (id.role === "teacher" || r.nickname !== id.nickname)) shoot(r.content, r.nickname);
+      if(inLive && r.visible !== false && (id.role === "teacher" || r.nickname !== id.nickname)) shoot(r.content, r.nickname, r.id);
     });
-    return true;
+    return changed;
   }
   function applyQDelta(id, rows){
     if(!rows || !rows.length) return false;
@@ -1419,7 +1445,7 @@
     state.live.checkedIn = false;
     state.live.lastQuestion = null;
     var C = cloud();
-    var busy = false, stopped = false, timer = null;
+    var busy = false, stopped = false, timer = null, firstTick = true;
     function tick(){
       if(stopped || busy || document.hidden) return;
       busy = true;
@@ -1428,6 +1454,16 @@
         /* 聚合增量：一次请求拿全弹幕/题目/考勤变化，避免教师端多次全量拉取造成卡顿 */
         task = C.sync({dm: state.live.lastDm, q: state.live.lastQ, att: state.live.lastAtt}).then(function(d){
           state.live.lastAtt = d.attSeq || state.live.lastAtt;
+          if(firstTick){
+            /* 首次同步只记录游标：进入课堂前/登录页的旧弹幕不重播，只飘进入之后的新弹幕 */
+            firstTick = false;
+            var base = (typeof d.dmMax === "number" && d.dmMax > 0) ? d.dmMax : 0;
+            (d.danmaku || []).forEach(function(r){ if(r.id > base) base = r.id; });
+            state.live.lastDm = Math.max(state.live.lastDm, base);
+            applyQDelta(id, d.questions || []);
+            if(d.attendance) renderAttendance(d.attendance);
+            return;
+          }
           var changed = applyDmDelta(id, d.danmaku || []) || applyQDelta(id, d.questions || []);
           if(changed && id.role === "teacher") refreshTeacherList();
           if(d.attendance) renderAttendance(d.attendance);
@@ -1436,6 +1472,11 @@
         /* 回退：兼容旧版 15 接口 */
         var changed = false;
         task = C.fetchDanmaku(state.live.lastDm).then(function(rows){
+          if(firstTick){
+            firstTick = false;
+            (rows || []).forEach(function(r){ state.live.lastDm = Math.max(state.live.lastDm, r.id); });
+            return C.fetchQuestions(state.live.lastQ);
+          }
           changed = applyDmDelta(id, rows);
           return C.fetchQuestions(state.live.lastQ);
         }).then(function(rows){
@@ -1681,6 +1722,143 @@
     }
     if(t === "choice") updateChoiceAnswer();
   }
+  /* ---------------- 课堂报告（每节课答题正确率与参与统计） ---------------- */
+  function pctText(v){ return (v === null || v === undefined) ? "—" : (v + "%"); }
+  function reportTypeName(t){ return t === "judge" ? "判断题" : t === "subjective" ? "主观题" : "选择题"; }
+  function reportSummaryCards(r){
+    var s = r.summary || {};
+    var cards = [
+      ["名单人数", s.rosterCount], ["作答人数", s.participantsAnswered],
+      ["题目总数", s.totalQuestions], ["客观题数", s.objectiveQuestions], ["主观题数", s.subjectiveQuestions],
+      ["有作答的题", s.answeredQuestions], ["客观题作答次数", s.objectiveResponses], ["答对次数", s.correctResponses],
+      ["总正确率", pctText(s.overallAccuracy)], ["题目平均正确率", pctText(s.avgQuestionAccuracy)],
+      ["弹幕总数", s.totalDanmaku], ["弹幕参与人数", s.participantsDanmaku],
+      ["已签到", s.attendanceIn], ["已签退", s.attendanceOut]
+    ];
+    return '<div class="cf-rpt-cards">' + cards.map(function(c){
+      return '<div class="cf-rpt-card"><small>' + esc(c[0]) + '</small><b>' + esc(c[1] == null ? "—" : c[1]) + '</b></div>';
+    }).join("") + '</div>';
+  }
+  function renderTeacherReport(r){
+    var html = '<div class="cf-rpt-meta">课堂 <b>' + esc(r.room || "") + '</b> · 生成时间 ' + esc(fmtTime(r.generatedAt)) +
+      (r.endedAt ? ' · 结束时间 ' + esc(fmtTime(r.endedAt)) : ' · <span class="cf-rpt-live">课堂进行中（实时统计）</span>') + '</div>';
+    html += '<h4 class="cf-h4">课堂总览</h4>' + reportSummaryCards(r);
+    html += '<h4 class="cf-h4">每题正确率与作答明细</h4>';
+    if(!r.questions || !r.questions.length){
+      html += '<div class="cf-empty">本节课尚未发布题目</div>';
+    } else {
+      html += '<div class="cf-rpt-table-wrap"><table class="cf-rpt-table"><thead><tr><th>#</th><th>题型</th><th>题干</th><th>作答</th><th>答对</th><th>正确率</th><th>选项分布</th><th>答错学生</th><th>未作答学生</th></tr></thead><tbody>' +
+        r.questions.map(function(q){
+          var dist = (q.distribution || []).map(function(d){
+            return esc(d.label) + " " + d.count + " 人" + (d.ratio == null ? "" : "（" + d.ratio + "%）");
+          }).join(" · ") || "主观题";
+          return '<tr><td>' + q.id + '</td><td>' + reportTypeName(q.type) + '</td><td class="cf-rpt-stem">' + esc(q.stem) + '</td>' +
+            '<td>' + q.answered + '</td><td>' + (q.type === "subjective" ? "—" : q.correct) + '</td><td><b>' + (q.type === "subjective" ? "—" : pctText(q.accuracy)) + '</b></td>' +
+            '<td class="cf-rpt-dist">' + dist + '</td>' +
+            '<td>' + ((q.wrongNames && q.wrongNames.length) ? esc(q.wrongNames.join("、")) : "—") + '</td>' +
+            '<td>' + ((q.unansweredNames && q.unansweredNames.length) ? esc(q.unansweredNames.join("、")) : "—（全员作答）") + '</td></tr>';
+        }).join("") + '</tbody></table></div>';
+    }
+    html += '<h4 class="cf-h4">学生个人统计</h4>';
+    html += (r.students && r.students.length)
+      ? '<div class="cf-rpt-table-wrap"><table class="cf-rpt-table"><thead><tr><th>姓名</th><th>学号</th><th>考勤</th><th>作答数</th><th>客观作答</th><th>答对</th><th>正确率</th><th>主观题</th><th>弹幕</th></tr></thead><tbody>' +
+        r.students.map(function(st){
+          return '<tr><td><b>' + esc(st.name) + '</b></td><td>' + esc(st.studentNo || "—") + '</td><td>' + esc(st.attendance) + '</td>' +
+            '<td>' + st.answered + '</td><td>' + st.objectiveAnswered + '</td><td>' + st.correct + '</td><td><b>' + pctText(st.accuracy) + '</b></td>' +
+            '<td>' + st.subjective + '</td><td>' + st.danmaku + '</td></tr>';
+        }).join("") + '</tbody></table></div>'
+      : '<div class="cf-empty">暂无学生数据</div>';
+    html += '<h4 class="cf-h4">弹幕统计</h4><p class="cf-sub">共 ' + ((r.danmaku && r.danmaku.total) || 0) + ' 条弹幕，' +
+      ((r.danmaku && r.danmaku.participants) || 0) + ' 人参与，当前可见 ' + ((r.danmaku && r.danmaku.visible) || 0) + ' 条。</p>';
+    return html;
+  }
+  function renderStudentReport(r){
+    var s = r.summary || {}, me = r.me || {};
+    var html = '<div class="cf-rpt-meta">课堂 <b>' + esc(r.room || "") + '</b> · 报告生成 ' + esc(fmtTime(r.generatedAt)) +
+      (r.endedAt ? ' · 结束时间 ' + esc(fmtTime(r.endedAt)) : '') + '</div>';
+    html += '<div class="cf-rpt-me">' +
+      '<div><small>我的作答</small><b>' + (me.answered || 0) + '</b></div>' +
+      '<div><small>客观题作答</small><b>' + (me.objectiveAnswered || 0) + '</b></div>' +
+      '<div><small>答对</small><b>' + (me.correct || 0) + '</b></div>' +
+      '<div><small>我的正确率</small><b>' + pctText(me.accuracy) + '</b></div>' +
+      '<div><small>我的弹幕</small><b>' + (me.danmaku || 0) + '</b></div>' +
+      '<div><small>我的考勤</small><b>' + esc(me.attendance || "未签到") + '</b></div></div>';
+    html += '<h4 class="cf-h4">班级总览</h4><div class="cf-rpt-cards">' +
+      [["班级总正确率", pctText(s.overallAccuracy)], ["题目平均正确率", pctText(s.avgQuestionAccuracy)], ["题目总数", s.totalQuestions], ["作答人数", s.participantsAnswered], ["签到人数", s.attendanceIn], ["弹幕总数", s.totalDanmaku]].map(function(c){
+        return '<div class="cf-rpt-card"><small>' + esc(c[0]) + '</small><b>' + esc(c[1] == null ? "—" : c[1]) + '</b></div>';
+      }).join("") + '</div>';
+    html += '<h4 class="cf-h4">每题正确率与我的作答</h4>';
+    html += (r.questions && r.questions.length) ? r.questions.map(function(q){
+      var dist = (q.distribution || []).map(function(d){ return esc(d.label) + " " + d.count + " 人" + (d.ratio == null ? "" : "（" + d.ratio + "%）"); }).join(" · ");
+      var my = q.myAnswer;
+      var myText = my
+        ? (my.text ? esc(my.text) : esc(my.choiceLabel || "—")) + (q.type === "subjective" ? "" : (my.correct ? ' <span class="cf-rpt-right">✓ 正确</span>' : ' <span class="cf-rpt-wrong">✗ 错误</span>'))
+        : '<span class="cf-rpt-none">未作答</span>';
+      return '<div class="cf-rpt-q"><div class="cf-rpt-q-head"><b>#' + q.id + ' ' + esc(q.stem) + '</b><span class="cf-rpt-badge">' + reportTypeName(q.type) + '</span></div>' +
+        '<div class="cf-rpt-q-line">全班作答 ' + q.answered + ' 人' + (q.type === "subjective" ? "" : ' · 正确率 <b>' + pctText(q.accuracy) + '</b>' + (q.answerLabel ? ' · 正确答案：' + esc(q.answerLabel) : '')) + '</div>' +
+        (dist ? '<div class="cf-rpt-q-line">分布：' + dist + '</div>' : '') +
+        '<div class="cf-rpt-q-line">我的作答：' + myText + '</div>' +
+        (q.explanation ? '<div class="cf-rpt-q-line">解析：' + esc(q.explanation) + '</div>' : '') + '</div>';
+    }).join("") : '<div class="cf-empty">本节课尚未发布题目</div>';
+    return html;
+  }
+  function refreshReportBox(){
+    var box = byId("cfReportBox");
+    if(!box || !cloud() || typeof cloud().fetchReport !== "function") return;
+    var id = liveIdentity();
+    var room = (id && id.room) || (cloud().config && cloud().config.defaultRoom) || "ISAD-2026";
+    cloud().fetchReport(room).then(function(d){
+      var box2 = byId("cfReportBox");
+      if(!box2) return;
+      if(!d || !d.report){ box2.innerHTML = '<div class="cf-empty">暂无报告数据</div>'; return; }
+      var s = d.report.summary || {};
+      box2.innerHTML =
+        '<div class="cf-rpt-status">' + (d.ended
+          ? '<span class="cf-rpt-ended">课堂已结束 · ' + esc(fmtTime(d.endedAt)) + '</span>'
+          : '<span class="cf-rpt-live">课堂进行中（可实时查看，结束后固化为课堂报告）</span>') +
+        ' · 总正确率 <b>' + pctText(s.overallAccuracy) + '</b> · 题目平均正确率 <b>' + pctText(s.avgQuestionAccuracy) + '</b> · 作答 ' + (s.participantsAnswered || 0) + ' 人</div>' +
+        '<div class="cf-rpt-actions">' +
+          '<button type="button" class="cf-btn" data-cf-modal="viewReport">查看详细报告</button>' +
+          (d.ended
+            ? '<button type="button" class="cf-btn ghost" data-cf-modal="reopenClass">重新开放课堂</button>'
+            : '<button type="button" class="cf-btn ghost" data-cf-modal="endClass">结束课堂并生成报告</button>') +
+        '</div>';
+    }).catch(function(){});
+  }
+  function refreshStudentReportBox(){
+    var box = byId("cfReportBox");
+    if(!box || !cloud() || typeof cloud().fetchReport !== "function") return;
+    var id = liveIdentity();
+    if(!id) return;
+    cloud().fetchReport(id.room, id.nickname).then(function(d){
+      var box2 = byId("cfReportBox");
+      if(!box2) return;
+      box2.innerHTML = '<div class="cf-rpt-status">' + (d && d.ended
+        ? '<span class="cf-rpt-ended">课堂已结束 · ' + esc(fmtTime(d.endedAt)) + '</span> · 可查看本节课课堂报告与个人正确率'
+        : '<span class="cf-rpt-live">课堂进行中 · 教师结束课堂后生成课堂报告</span>') + '</div>' +
+        '<div class="cf-rpt-actions"><button type="button" class="cf-btn ghost" data-cf-modal="viewReport">查看课堂报告</button></div>';
+    }).catch(function(){});
+  }
+  function openReportModal(){
+    var id = liveIdentity();
+    if(!id || !cloud() || typeof cloud().fetchReport !== "function"){ toast("当前模式不支持课堂报告", "warn"); return; }
+    var room = id.room || cloud().config.defaultRoom;
+    cloud().fetchReport(room, id.role === "student" ? id.nickname : "").then(function(d){
+      if(id.role === "student"){
+        if(!d || !d.ended || !d.report){
+          openModal("课堂报告", '<div class="cf-empty">教师尚未结束课堂，结束后即可查看本节课的课堂报告。</div>',
+            '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+          return;
+        }
+        var sr = d.report; if(d.endedAt) sr.endedAt = d.endedAt;
+        openModal("课堂报告 · 学生端", renderStudentReport(sr), '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+        return;
+      }
+      if(!d || !d.report){ toast("暂无报告数据", "warn"); return; }
+      var tr = d.report; if(d.endedAt) tr.endedAt = d.endedAt;
+      openModal("课堂报告 · 教师端（详细）", renderTeacherReport(tr), '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    }).catch(function(err){ toast((err && err.message) || "读取报告失败", "warn"); });
+  }
   function openLivePanel(){
     var id = liveIdentity();
     if(!id) return openLiveEntry();
@@ -1724,6 +1902,7 @@
       '<div id="cfAttWinBox" class="cf-win-box"><div class="cf-empty">加载中…</div></div>' +
       '<h4 class="cf-h4">考勤标注（一键）</h4><div id="cfQuickMark" class="cf-qm"></div>' +
       '<h4 class="cf-h4">签到 / 签退名单</h4><div id="cfAttendanceBox" class="cf-att-box"><div class="cf-empty">加载中…</div></div>' +
+      '<h4 class="cf-h4">课堂报告 <small class="cf-h-sub">每节课答题正确率统计 · 结束后生成报告</small></h4><div id="cfReportBox" class="cf-rpt-box"><div class="cf-empty">加载中…</div></div>' +
       '<h4 class="cf-h4">弹幕管理</h4><div id="cfLiveDmList" class="cf-live-list"><div class="cf-empty">加载中…</div></div>' +
       '<h4 class="cf-h4">已发布题目</h4><div id="cfLiveQuestionList" class="cf-live-list"><div class="cf-empty">加载中…</div></div>';
     openLivePage("课堂互动 · 教师端", body, "teacher", "课堂 " + (id.room || cloud().config.defaultRoom) + " · " + id.nickname);
@@ -1732,6 +1911,7 @@
     refreshAttendancePanel();
     renderQuickMark();
     fetchAndRenderAttWindow();
+    refreshReportBox();
     var mb = state.modal.querySelector(".cf-modal-body");
     var optBox = byId("cfQOpts");
     if(optBox) optBox.addEventListener("input", updateChoiceAnswer);
@@ -1787,12 +1967,14 @@
       '<p class="cf-sub" id="cfAttWinHint">正在读取教师发布的签到/签退时段…</p>' +
       '<label class="cf-field"><span>发送弹幕到教师端</span><input id="cfLiveDmText" type="text" maxlength="200" placeholder="输入弹幕，回车发送"></label>' +
       '<button type="button" class="cf-btn" data-cf-modal="liveSend">发送弹幕</button>' +
+      '<h4 class="cf-h4">课堂报告 <small class="cf-h-sub">教师结束课堂后可查看班级正确率与我的表现</small></h4><div id="cfReportBox" class="cf-rpt-box"><div class="cf-empty">加载中…</div></div>' +
       '<h4 class="cf-h4">当前题目</h4><div id="cfLiveQuestion" class="cf-q-card"><div class="cf-empty">等待教师发布题目…</div></div>' +
       '<h4 class="cf-h4">我的答题记录 <small class="cf-h-sub">退出重进自动恢复</small></h4><div id="cfLiveMyAnswers" class="cf-my-list"><div class="cf-empty">还没有作答记录</div></div>' +
       '<h4 class="cf-h4">我的弹幕 <small class="cf-h-sub">退出重进自动恢复</small></h4><div id="cfLiveMyDanmaku" class="cf-my-list"><div class="cf-empty">还没有发过弹幕</div></div>';
     openLivePage("课堂互动 · 学生端", body, "student", "课堂 " + (id.room || cloud().config.defaultRoom) + " · " + id.nickname);
     refreshStudentAtt();
     fetchAttWindowForStudent();
+    refreshStudentReportBox();
     renderStudentHistory();
     refreshStudentHistoryFromServer();
     state.live.currentQ = 0;
@@ -1896,7 +2078,14 @@
     if(!f || !f.value.trim()){ toast("请输入弹幕内容", "warn"); return; }
     var text = f.value.trim();
     var me = liveIdentity();
-    cloud().sendDanmaku(text).then(function(){ f.value = ""; shoot(text, me && me.nickname); rememberDanmaku(text); f.focus(); }).catch(function(err){ toast(err.message, "warn"); });
+    cloud().sendDanmaku(text).then(function(res){
+      f.value = "";
+      var row = Array.isArray(res) ? res[0] : (res && res.row ? res.row : res);
+      var dmId = row && typeof row.id === "number" ? row.id : null;
+      shoot(text, me && me.nickname, dmId);
+      rememberDanmaku(text);
+      f.focus();
+    }).catch(function(err){ toast(err.message, "warn"); });
   }
   function showIncomingQuestion(q){
     var box = byId("cfLiveQuestion");
@@ -1965,7 +2154,17 @@
     for(var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
     return DM_COLORS[(h || Math.floor(Math.random() * DM_COLORS.length)) % DM_COLORS.length];
   }
-  /* 共享课堂模式下自动开启彩色飘屏层，教师与学生发布的弹幕双方都能看到 */
+  var dmColorSeq = Math.floor(Math.random() * DM_COLORS.length);
+  /* 每条弹幕按消息 id 轮换颜色：同一学生连续发送的弹幕颜色各不相同，且教师端与学生端看到的同一条弹幕颜色一致 */
+  function dmColorFor(dmId, nick){
+    var n = Number(dmId);
+    if(dmId !== null && dmId !== undefined && dmId !== "" && !isNaN(n) && isFinite(n)){
+      return DM_COLORS[Math.abs(Math.floor(n)) % DM_COLORS.length];
+    }
+    dmColorSeq = (dmColorSeq + 1) % DM_COLORS.length;
+    return DM_COLORS[dmColorSeq];
+  }
+  /* 弹幕层只在进入课堂主页面后显示；登录页/首页不显示、不重播旧弹幕 */
   function ensureDanmakuLayer(){
     var layer = byId("cfDanmaku");
     if(!layer){
@@ -1973,17 +2172,30 @@
       layer.id = "cfDanmaku";
       layer.className = "cf-danmaku";
       layer.setAttribute("aria-hidden", "true");
+      layer.hidden = true;
       document.body.appendChild(layer);
+    }
+    var inLive = !!(document.body && document.body.classList && document.body.classList.contains("cf-live-active"));
+    if(!inLive){
+      layer.hidden = true;
+      if(layer.innerHTML) layer.innerHTML = "";
+      return null;
     }
     layer.hidden = false;
     return layer;
   }
-  function shoot(text, nick){
+  function hideDanmakuLayer(){
     var layer = byId("cfDanmaku");
+    if(!layer) return;
+    layer.hidden = true;
+    if(layer.innerHTML) layer.innerHTML = "";
+  }
+  function shoot(text, nick, dmId){
+    var layer = ensureDanmakuLayer();
     if(!layer || layer.hidden || !text) return;
     if(layer.children && layer.children.length >= 24 && layer.removeChild) layer.removeChild(layer.firstChild);
     var item = document.createElement("span");
-    item.className = "cf-danmaku-item " + colorOf(nick);
+    item.className = "cf-danmaku-item " + dmColorFor(dmId, nick);
     item.textContent = text;
     item.style.top = (6 + Math.random() * 76) + "%";
     item.style.animationDuration = (9 + Math.random() * 5) + "s";
@@ -1997,34 +2209,16 @@
     item.addEventListener("animationend", clean);
     setTimeout(clean, 16000);
   }
+  /* 弹幕为单次飘过：发送一条只飘一次，飘完自动移除，不做循环播放 */
   function toggleDanmaku(btn){
-    state.danmakuOn = !state.danmakuOn;
-    var layer = byId("cfDanmaku");
-    if(!layer){
-      layer = document.createElement("div");
-      layer.id = "cfDanmaku";
-      layer.className = "cf-danmaku";
-      layer.hidden = true;
-      layer.setAttribute("aria-hidden", "true");
-      document.body.appendChild(layer);
+    if(state.danmakuTimer){ clearInterval(state.danmakuTimer); state.danmakuTimer = null; }
+    state.danmakuOn = false;
+    if(btn){ btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false"); }
+    if(!liveIdentity()){
+      toast("请先进入教师端或学生端课堂，进入后即可在课堂内查看与发送弹幕", "warn");
+      return;
     }
-    layer.hidden = !state.danmakuOn;
-    if(btn){
-      btn.classList.toggle("on", state.danmakuOn);
-      btn.setAttribute("aria-pressed", String(state.danmakuOn));
-    }
-    if(state.danmakuOn){
-      shoot("ClassFlow 弹幕已开启");
-      state.danmakuTimer = setInterval(function(){
-        shoot(SEEDS[Math.floor(Math.random() * SEEDS.length)]);
-      }, 2800);
-      openDanmakuInput();
-    }else{
-      clearInterval(state.danmakuTimer);
-      state.danmakuTimer = null;
-      layer.innerHTML = "";
-      toast("弹幕已关闭");
-    }
+    openLivePanel();
   }
   function openDanmakuInput(){
     var body =
@@ -2090,6 +2284,7 @@
     openTeacherGate: requireTeacher,
     openImport: openImport,
     openRoster: openRoster,
-    enterAs: enterAs
+    enterAs: enterAs,
+    openReportModal: openReportModal
   };
 })();

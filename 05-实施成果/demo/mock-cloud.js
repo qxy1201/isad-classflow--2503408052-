@@ -302,6 +302,9 @@
     var bound = d.deviceNames[dev];
     if(bound && bound !== name) return Promise.resolve({ok: false, error: "本设备已以「" + bound + "」签到，不能换姓名重复签到", boundName: bound});
     if(d.attendance[dev]) return Promise.resolve({ok: true, already: true, record: d.attendance[dev], count: attendanceSnapshot().count});
+    if(d.attendanceLog.some(function(x){ return x.deviceId === dev && x.action === "out"; })){
+      return Promise.resolve({ok: false, error: "本设备已完成签到与签退，本节课不能重复签到", repeated: true});
+    }
     var rec = {deviceId: dev, nickname: name, room: roomOf(), inTime: new Date().toISOString(), ts: Date.now()};
     d.deviceNames[dev] = name;
     d.attendance[dev] = rec;
@@ -333,9 +336,150 @@
       danmaku: state.data.danmaku.filter(function(r){ return r.room === roomOf() && r.id > dm; }).sort(function(a,b){return a.id-b.id;}).slice(0, 100),
       questions: state.data.questions.filter(function(r){ return r.room === roomOf() && r.published && r.id > q; }).sort(function(a,b){return a.id-b.id;}).slice(0, 100)
         .map(function(r){ return {id: r.id, room: r.room, type: r.type || "choice", stem: r.stem, options: r.options, published: r.published, created_at: r.created_at}; }),
+      dmMax: state.data.danmaku.filter(function(r){ return r.room === roomOf(); }).reduce(function(m, r){ return Math.max(m, r.id); }, 0),
+      ended: !!(state.data.reports && state.data.reports[roomOf()]),
       attSeq: snap.seq,
       attendance: att < snap.seq ? snap : null
     });
+  }
+
+  /* ---------- 课堂报告（单机模式本地统计，与局域网服务端口径一致） ---------- */
+  function roundPct(n, d){ return d > 0 ? Math.round(n * 100 / d) : null; }
+  function mockRoster(){
+    try {
+      var o = JSON.parse(localStorage.getItem(ROSTER_KEY) || "null");
+      return o && Array.isArray(o["学生"]) ? o["学生"] : [];
+    } catch(e){ return []; }
+  }
+  function mockOpts(q){
+    if((q.type || "choice") === "judge") return ["正确", "错误"];
+    if(q.type === "subjective") return [];
+    try { var a = typeof q.options === "string" ? JSON.parse(q.options || "[]") : q.options; return Array.isArray(a) ? a : []; } catch(e){ return []; }
+  }
+  function mockChoiceLabel(q, opts, choice){
+    var t = q.type || "choice";
+    if(t === "subjective") return "";
+    if(t === "judge") return opts[choice] || (choice === 0 ? "正确" : "错误");
+    return ("ABCDE"[choice] || "?") + ". " + (opts[choice] || "");
+  }
+  function buildMockReport(room){
+    var r = trim(room) || CFG.defaultRoom;
+    var roster = mockRoster();
+    var qs = state.data.questions.filter(function(q){ return q.room === r && q.published !== false; })
+      .sort(function(a, b){ return a.id - b.id; });
+    var latest = {};
+    state.data.answers.filter(function(a){ return a.room === r; }).sort(function(a, b){ return a.id - b.id; }).forEach(function(a){
+      var k = String(a.question_id);
+      if(!latest[k]) latest[k] = {};
+      latest[k][a.display_name] = a;
+    });
+    var sm = {};
+    function ensure(name, info){
+      name = trim(name); if(!name) return null;
+      if(!sm[name]) sm[name] = {name: name, studentNo: "", major: "", rosterStatus: "", answered: 0, objectiveAnswered: 0, correct: 0, accuracy: null, subjective: 0, danmaku: 0, attendance: "未签到", inTime: "", outTime: ""};
+      if(info){ if(info["学号"]) sm[name].studentNo = trim(info["学号"]); if(info["专业"]) sm[name].major = trim(info["专业"]); if(info["状态"]) sm[name].rosterStatus = trim(info["状态"]); }
+      return sm[name];
+    }
+    roster.forEach(function(st){ ensure(st["姓名"], st); });
+    var snap = attendanceSnapshot();
+    snap.signedIn.forEach(function(a){ var st = ensure(a.nickname); if(st){ st.attendance = "已签到"; st.inTime = a.inTime || ""; } });
+    snap.signedOut.forEach(function(a){ var st = ensure(a.nickname); if(st){ st.attendance = "已签退"; st.outTime = a.outTime || ""; } });
+    var dm = state.data.danmaku.filter(function(x){ return x.room === r; });
+    dm.forEach(function(x){ var st = ensure(x.nickname); if(st) st.danmaku++; });
+    var questions = qs.map(function(q){
+      var type = q.type || "choice", opts = mockOpts(q), objective = type !== "subjective";
+      var rowsMap = latest[String(q.id)] || {};
+      var rows = Object.keys(rowsMap).map(function(nm){
+        var a = rowsMap[nm];
+        return {name: nm, choice: a.choice, choiceLabel: mockChoiceLabel(q, opts, a.choice), correct: objective ? (Number(a.choice) === Number(q.answer_index)) : null, text: a.text || "", created_at: a.created_at || ""};
+      }).sort(function(a, b){ return a.name.localeCompare(b.name, "zh-CN"); });
+      var correctCount = objective ? rows.filter(function(x){ return x.correct; }).length : null;
+      var counts = objective ? opts.map(function(){ return 0; }) : [];
+      if(objective) rows.forEach(function(x){ if(x.choice >= 0 && x.choice < counts.length) counts[x.choice]++; });
+      var answeredNames = {};
+      rows.forEach(function(x){
+        answeredNames[x.name] = true;
+        var st = ensure(x.name);
+        if(st){ st.answered++; if(objective){ st.objectiveAnswered++; if(x.correct) st.correct++; } else st.subjective++; }
+      });
+      var unanswered = roster.map(function(st){ return trim(st["姓名"]); }).filter(function(n){ return n && !answeredNames[n]; });
+      return {
+        id: q.id, type: type, stem: q.stem, options: opts, answerIndex: q.answer_index,
+        answerLabel: objective ? mockChoiceLabel(q, opts, q.answer_index) : "",
+        explanation: q.explanation || "", published: !!q.published,
+        answered: rows.length, correct: correctCount,
+        accuracy: objective ? roundPct(correctCount, rows.length) : null,
+        distribution: objective ? opts.map(function(o, i){ return {label: type === "judge" ? o : ("ABCDE"[i] || String(i + 1)), text: o, count: counts[i], ratio: roundPct(counts[i], rows.length)}; }) : [],
+        wrongNames: objective ? rows.filter(function(x){ return !x.correct; }).map(function(x){ return x.name; }) : [],
+        unansweredNames: unanswered, answers: rows
+      };
+    });
+    var students = Object.keys(sm).map(function(k){ var st = sm[k]; st.accuracy = st.objectiveAnswered ? roundPct(st.correct, st.objectiveAnswered) : null; return st; })
+      .sort(function(a, b){ if(b.correct !== a.correct) return b.correct - a.correct; return a.name.localeCompare(b.name, "zh-CN"); });
+    var objQs = questions.filter(function(q){ return q.type !== "subjective"; });
+    var objResp = 0, corrResp = 0, accList = [];
+    questions.forEach(function(q){ if(q.type !== "subjective"){ objResp += q.answered; corrResp += q.correct; if(q.accuracy !== null) accList.push(q.accuracy); } });
+    var parts = {}, dmNicks = {};
+    questions.forEach(function(q){ (q.answers || []).forEach(function(a){ parts[a.name] = true; }); });
+    dm.forEach(function(x){ dmNicks[x.nickname] = true; });
+    return {
+      room: r, generatedAt: new Date().toISOString(),
+      summary: {
+        totalQuestions: questions.length, objectiveQuestions: objQs.length, subjectiveQuestions: questions.length - objQs.length,
+        answeredQuestions: questions.filter(function(q){ return q.answered > 0; }).length,
+        objectiveResponses: objResp, correctResponses: corrResp,
+        overallAccuracy: roundPct(corrResp, objResp),
+        avgQuestionAccuracy: accList.length ? Math.round(accList.reduce(function(a, b){ return a + b; }, 0) / accList.length) : null,
+        rosterCount: roster.length, participantsAnswered: Object.keys(parts).length,
+        participantsDanmaku: Object.keys(dmNicks).length, totalDanmaku: dm.length,
+        visibleDanmaku: dm.filter(function(x){ return x.visible !== false; }).length,
+        attendanceIn: snap.count.in, attendanceOut: snap.count.out
+      },
+      questions: questions, students: students,
+      danmaku: {total: dm.length, visible: dm.filter(function(x){ return x.visible !== false; }).length, participants: Object.keys(dmNicks).length}
+    };
+  }
+  function projectStudentReport(full, name){
+    var nm = trim(name);
+    var mine = (full.students || []).filter(function(st){ return st.name === nm; })[0] || null;
+    var qs = (full.questions || []).map(function(q){
+      var my = null;
+      (q.answers || []).forEach(function(a){ if(a.name === nm) my = a; });
+      return {id: q.id, type: q.type, stem: q.stem, options: q.options, answerIndex: q.answerIndex, answerLabel: q.answerLabel, explanation: q.explanation,
+        answered: q.answered, accuracy: q.accuracy, distribution: q.distribution,
+        myAnswer: my ? {choice: my.choice, choiceLabel: my.choiceLabel, correct: my.correct, text: my.text, created_at: my.created_at} : null};
+    });
+    var me = mine ? {name: mine.name, answered: mine.answered, objectiveAnswered: mine.objectiveAnswered, correct: mine.correct, accuracy: mine.accuracy, subjective: mine.subjective, danmaku: mine.danmaku, attendance: mine.attendance, inTime: mine.inTime, outTime: mine.outTime}
+      : {name: nm, answered: 0, objectiveAnswered: 0, correct: 0, accuracy: null, subjective: 0, danmaku: 0, attendance: "未签到", inTime: "", outTime: ""};
+    return {room: full.room, generatedAt: full.generatedAt, endedAt: full.endedAt || "", summary: full.summary, questions: qs, me: me};
+  }
+  function fetchReport(room, name){
+    var r = trim(room) || roomOf();
+    var saved = state.data.reports && state.data.reports[r];
+    var isTeacherReq = !!(state.identity && state.identity.role === "teacher");
+    if(isTeacherReq){
+      if(saved) return Promise.resolve({ok: true, ended: true, endedAt: saved.ended_at, report: saved.report});
+      return Promise.resolve({ok: true, ended: false, endedAt: "", report: buildMockReport(r)});
+    }
+    if(saved) return Promise.resolve({ok: true, ended: true, endedAt: saved.ended_at, report: projectStudentReport(saved.report, name)});
+    return Promise.resolve({ok: true, ended: false});
+  }
+  function endClass(room){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师端可结束课堂并生成报告"));
+    var r = trim(room) || roomOf();
+    var report = buildMockReport(r);
+    report.endedAt = new Date().toISOString();
+    if(!state.data.reports) state.data.reports = {};
+    state.data.reports[r] = {ended_at: report.endedAt, report: report};
+    persist();
+    return Promise.resolve({ok: true, ended: true, endedAt: report.endedAt, report: report});
+  }
+  function reopenClass(room){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师端可重新开放课堂"));
+    var r = trim(room) || roomOf();
+    if(state.data.reports) delete state.data.reports[r];
+    persist();
+    return Promise.resolve({ok: true, ended: false});
   }
 
   function poll(task, ms){
@@ -350,7 +494,7 @@
   }
 
   function clearAll(){
-    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
+    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], reports: {}, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
     state.usedTeacherCodes = [];
     try {
       localStorage.removeItem(DATA_KEY);
@@ -386,6 +530,9 @@
     fetchAttendanceWindow: fetchAttendanceWindow,
     saveAttendanceWindow: saveAttendanceWindow,
     fetchMyAnswers: fetchMyAnswers,
+    fetchReport: fetchReport,
+    endClass: endClass,
+    reopenClass: reopenClass,
     sync: sync,
     saveRoster: saveRoster,
     loadRoster: loadRoster,

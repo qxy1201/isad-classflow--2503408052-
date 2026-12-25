@@ -206,6 +206,24 @@
     return api("/api/answers?room=" + encodeURIComponent(room || roomOf()) + "&name=" + encodeURIComponent(name || ""), "GET")
       .catch(function(){ return []; });
   }
+  /* 课堂报告：教师端详细报告（带令牌），学生端课堂结束后只看本人投影 */
+  function fetchReport(room, name){
+    var p = "/api/report?room=" + encodeURIComponent(room || roomOf());
+    if(name){
+      /* 学生端投影：带姓名不带教师令牌，避免同设备教师令牌误取详细报告 */
+      p += "&name=" + encodeURIComponent(name);
+    } else {
+      var tok = getTeacherToken();
+      if(tok) p += "&token=" + encodeURIComponent(tok);
+    }
+    return api(p, "GET");
+  }
+  function endClass(room){
+    return post("/api/report/end", {room: room || roomOf(), token: getTeacherToken(), by: (state.identity && state.identity.nickname) || ""});
+  }
+  function reopenClass(room){
+    return post("/api/report/reopen", {room: room || roomOf(), token: getTeacherToken()});
+  }
   function sync(since){
     var s = since || {};
     var me = state.identity;
@@ -260,6 +278,9 @@
     fetchAttendanceWindow: fetchAttendanceWindow,
     saveAttendanceWindow: saveAttendanceWindow,
     fetchMyAnswers: fetchMyAnswers,
+    fetchReport: fetchReport,
+    endClass: endClass,
+    reopenClass: reopenClass,
     sync: sync,
     saveRoster: saveRoster,
     loadRoster: loadRoster,
