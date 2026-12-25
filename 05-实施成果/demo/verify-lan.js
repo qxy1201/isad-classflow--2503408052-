@@ -100,6 +100,15 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     ok("同一课堂码第二次被拒（一次性）", r.json.ok === false);
     r = await req("POST", "/api/code/check", {code: "wrong-code"});
     ok("错误课堂码被拒", r.json.ok === false);
+    r = await req("GET", "/api/hello");
+    ok("课堂码用后即作废（hasCode=false，不卡死在验证页）", r.json.hasCode === false);
+    ok("服务端保留教师会话（可凭令牌恢复）", r.json.hasTeacherSession === true);
+    r = await req("POST", "/api/code", {code: "student-takeover"});
+    ok("已有教师在线时学生无权重设课堂码", r.status === 403);
+    r = await req("POST", "/api/code", {code: CODE + "-2", token: teacherToken});
+    ok("教师凭会话令牌可重设课堂码", r.status === 200 && r.json.ok === true);
+    r = await req("POST", "/api/code/check", {code: CODE + "-2"});
+    ok("重设后的新课堂码可再次验证进入", r.json.ok === true && typeof r.json.token === "string");
 
     r = await req("POST", "/api/danmaku", {identity: student, text: "局域网弹幕测试"});
     ok("学生发弹幕成功", r.status === 200 && r.json.length === 1);

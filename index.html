@@ -111,7 +111,8 @@
     var tSubmit = document.getElementById("tSubmit");
     var runStatus = document.getElementById("runStatus");
     var isLan = !!(C && C.mode === "lan");
-    var hasCode = false;
+    var localToken = (C && C.getTeacherToken) ? C.getTeacherToken() : null;
+    var hasCode = false, hasSession = false;
 
     badge.textContent = isLan ? "在线共享课堂" : "单机体验";
     badge.className = "mode-badge " + (isLan ? "lan" : "local");
@@ -120,18 +121,52 @@
     } else {
       runStatus.innerHTML = "当前为单机体验：数据只留在浏览器本机；多人上课请打开已发布的在线网址。";
     }
+    try {
+      var lastId = JSON.parse(localStorage.getItem("isad_classflow_live_identity_v1") || "null");
+      if(lastId && lastId.role === "teacher" && lastId.nickname){
+        document.getElementById("tName").value = lastId.nickname;
+      }
+    } catch(e){}
 
-    function setCodeState(yes){
-      hasCode = !!yes;
-      codeLabel.textContent = hasCode ? "教师一次性课堂码" : "设定本次课堂码";
-      codeInput.placeholder = hasCode ? "输入已设定的课堂码，本会话仅用一次" : "首次使用由教师设定，仅存哈希、明文不入库";
-      codeHint.textContent = hasCode
-        ? "课堂码已设定且仅保存哈希；验证进入教师端后可在工作台重设。名单导入仅限教师端。"
-        : "请先由教师设定课堂码（仅存哈希、一次性使用），再把这个网址发给大家；名单导入仅限教师端。";
-      tSubmit.textContent = hasCode ? "验证并进入教师端" : "设定课堂码并进入教师端";
+    function canResume(){
+      return !!(isLan && localToken && hasSession);
     }
-    Promise.resolve(C && C.hasDemoCode ? C.hasDemoCode() : false)
-      .then(setCodeState).catch(function(){ setCodeState(false); });
+    function setCodeState(code, session){
+      hasCode = !!code; hasSession = !!session;
+      if(canResume()){
+        codeLabel.textContent = "教师身份已验证";
+        codeInput.placeholder = "无需重新输入课堂码，可直接恢复教师端";
+        codeInput.required = false;
+        codeHint.textContent = "检测到本设备的教师会话令牌，填写姓名即可恢复教师端；退出或刷新不会把你锁在门外。";
+        tSubmit.textContent = "恢复教师端";
+      } else if(hasCode){
+        codeLabel.textContent = "教师一次性课堂码";
+        codeInput.placeholder = "输入已设定的课堂码，本会话仅用一次";
+        codeInput.required = true;
+        codeHint.textContent = "课堂码已设定且仅保存哈希；验证一次后即作废，可在工作台重设。名单导入仅限教师端。";
+        tSubmit.textContent = "验证并进入教师端";
+      } else if(hasSession){
+        codeLabel.textContent = "已有教师在线";
+        codeInput.placeholder = "请向原教师获取新课堂码";
+        codeInput.required = true;
+        codeHint.textContent = "已有教师会话在线，为防止学生端重设课堂码，新课堂码须由原教师端工作台「重设课堂码」生成。";
+        tSubmit.textContent = "用新课堂码验证进入";
+      } else {
+        codeLabel.textContent = "设定本次课堂码";
+        codeInput.placeholder = "首次使用由教师设定，仅存哈希、一次性使用";
+        codeInput.required = true;
+        codeHint.textContent = "请先由教师设定课堂码（仅存哈希、一次性使用），再把这个网址发给大家；名单导入仅限教师端。";
+        tSubmit.textContent = "设定课堂码并进入教师端";
+      }
+    }
+    function refreshCodeState(){
+      return Promise.all([
+        C && C.hasDemoCode ? C.hasDemoCode() : false,
+        C && C.hasTeacherSession ? C.hasTeacherSession() : false
+      ]).then(function(r){ setCodeState(r[0], r[1]); })
+        .catch(function(){ setCodeState(false, false); });
+    }
+    refreshCodeState();
 
     function fail(msg){ alert(msg); }
 
@@ -141,14 +176,23 @@
       var name = document.getElementById("tName").value.trim();
       var code = codeInput.value.trim();
       if(!name){ fail("请填写教师姓名"); return; }
+      if(canResume()){
+        CF.enterAs("teacher", room, name).catch(function(err){ fail(err.message || "恢复教师端失败"); });
+        return;
+      }
       if(!code){ fail("请填写课堂码"); return; }
       var flow = hasCode ? Promise.resolve(true)
         : C.setDemoCode(code).then(function(ok){ hasCode = true; return ok; });
       flow.then(function(ok){
-        if(!ok) throw new Error("课堂码设定失败，请重试");
+        if(!ok) throw new Error(hasSession ? "已有教师在线，请由原教师在工作台重设课堂码" : "课堂码设定失败，请重试");
         return CF.unlockTeacher(code);
       }).then(function(ok){
-        if(!ok) throw new Error("课堂码错误或本会话已使用，请重新设定");
+        if(!ok){
+          return refreshCodeState().then(function(){
+            throw new Error("课堂码错误或已被使用，页面已按当前状态刷新，请按新提示操作");
+          });
+        }
+        localToken = (C && C.getTeacherToken) ? C.getTeacherToken() : null;
         return CF.enterAs("teacher", room, name);
       }).catch(function(err){ fail(err.message || "进入教师端失败"); });
     });

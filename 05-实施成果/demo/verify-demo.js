@@ -177,6 +177,9 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("核验后悬浮条显示名单入口", dockButtons.roster.hidden === false);
   CF2.openImport();
   ok("教师端可打开名单导入", mk("modalPart:.cf-modal-title").textContent === "导入选课名单");
+  ok("课堂码验证后即作废（不卡在已用码页面）", (await C2.hasDemoCode()) === false);
+  ok("已用课堂码不可重复验证", (await CF2.unlockTeacher("guard-code-2026")) === false);
+  ok("首页支持教师凭令牌恢复教师端", html.indexOf("恢复教师端") > -1 && html.indexOf("hasTeacherSession") > -1);
 
   console.log("\n演示页自检结果：" + pass + " 通过 / " + fail + " 失败");
   process.exit(fail ? 1 : 0);

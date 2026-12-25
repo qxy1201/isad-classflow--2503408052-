@@ -80,6 +80,9 @@
   function hasDemoCode(){
     return api("/api/hello", "GET").then(function(d){ return !!(d && d.hasCode); }).catch(function(){ return false; });
   }
+  function hasTeacherSession(){
+    return api("/api/hello", "GET").then(function(d){ return !!(d && d.hasTeacherSession); }).catch(function(){ return false; });
+  }
   function checkTeacherCode(code){
     return api("/api/code/check", "POST", {code: trim(code)})
       .then(function(d){
@@ -162,6 +165,7 @@
     clearIdentity: clearIdentity,
     setDemoCode: setDemoCode,
     hasDemoCode: hasDemoCode,
+    hasTeacherSession: hasTeacherSession,
     checkTeacherCode: checkTeacherCode,
     getTeacherToken: getTeacherToken,
     saveRoster: saveRoster,

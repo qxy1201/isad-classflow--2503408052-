@@ -81,6 +81,8 @@
       var consumed = expected.algo + ":" + got;
       if(state.usedTeacherCodes.indexOf(consumed) > -1) return false;
       state.usedTeacherCodes.push(consumed);
+      /* 一次性消费：验证成功后清除待验证的码，页面切回可重设状态 */
+      try { localStorage.removeItem(CODE_KEY); } catch(e){}
       return true;
     });
   }

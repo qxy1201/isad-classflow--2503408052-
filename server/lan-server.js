@@ -155,20 +155,20 @@ function handleApi(req, res, url){
   var q = url.searchParams;
 
   if(p === "/api/hello" && req.method === "GET"){
-    send(res, 200, {ok: true, mode: "lan", room: "ISAD-2026", hasCode: !!db.code, lanIps: lanIps(), port: PORT});
+    send(res, 200, {ok: true, mode: "lan", room: "ISAD-2026", hasCode: !!db.code,
+      hasTeacherSession: db.sessions.length > 0, lanIps: lanIps(), port: PORT});
     return;
   }
   if(p === "/api/code" && req.method === "POST"){
     readBody(req).then(function(b){
       var code = trim(b.code);
       if(!code){ send(res, 400, {error: "课堂码不能为空"}); return; }
-      var peer = req.socket.remoteAddress || "";
-      var localOnly = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
-      /* 首次设定：教师先打开即可设定；已设定后：仅教师本机或持教师会话 token 可重设 */
-      if(db.code && !localOnly){
+      /* 首次设定：教师先打开即可设定；已有码或已有教师会话后：必须持教师会话 token 才能重设。
+         不信任 remoteAddress=127.0.0.1，避免在线发布经代理转发时把远程请求误判为本机教师。 */
+      if(db.code || db.sessions.length > 0){
         var token = trim(b.token || b.teacherToken);
         if(!token || db.sessions.indexOf(token) === -1){
-          send(res, 403, {error: "仅教师端可重设课堂码，请先通过原课堂码验证"}); return;
+          send(res, 403, {error: "已有教师在线，仅教师端可重设课堂码"}); return;
         }
       }
       db.code = {algo: "sha256", hash: sha256(code)};
@@ -188,6 +188,8 @@ function handleApi(req, res, url){
         send(res, 200, {ok: false}); return;
       }
       db.usedCodes.push(hash);
+      /* 一次性消费：验证成功后立即作废待验证的码，页面不会停留在"输入已用过的码"的死循环 */
+      db.code = null;
       var token = crypto.randomBytes(16).toString("hex");
       db.sessions.push(token);
       db.sessions = db.sessions.slice(-20);
