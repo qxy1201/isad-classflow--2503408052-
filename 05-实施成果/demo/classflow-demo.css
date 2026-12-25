@@ -48,6 +48,7 @@ a:hover{text-decoration:underline}
 .role-form label{display:block;margin-bottom:14px;font-size:13px;font-weight:500;color:var(--ink-2)}
 .role-form input{display:block;width:100%;margin-top:6px;padding:10px 12px;border:1px solid var(--line-2);border-radius:9px;background:#fbfcfe;color:var(--ink);font:14px/1.5 inherit}
 .role-form input:focus{outline:2px solid #c7d2fe;border-color:var(--brand)}
+.role-form input::placeholder{color:#9aa5b5;opacity:1}
 .role-hint{margin:0 0 16px;padding:10px 12px;border-radius:8px;background:var(--brand-soft);color:#3730a3;font-size:12.5px;line-height:1.6}
 .role-card.student .role-hint{background:var(--teal-soft);color:#115e59}
 .role-link{display:inline-block;margin:0 0 12px;padding:0;border:0;background:none;color:var(--brand);font:500 12.5px/1.4 inherit;text-decoration:underline;cursor:pointer}

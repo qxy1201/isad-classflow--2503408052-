@@ -36,8 +36,8 @@
           </div>
         </div>
         <form id="teacherForm" class="role-form">
-          <label>课堂号<input id="tRoom" type="text" maxlength="24" value="ISAD-2026" required></label>
-          <label>教师姓名<input id="tName" type="text" maxlength="40" placeholder="例如：张老师" required></label>
+          <label>课堂号<input id="tRoom" type="text" maxlength="24" placeholder="例如：ISAD-2026" autocomplete="off" required></label>
+          <label>教师姓名<input id="tName" type="text" maxlength="40" placeholder="例如：打酱油" autocomplete="off" required></label>
           <label id="codeLabel"><span id="codeLabelText">设定本次课堂码</span><input id="tCode" type="password" autocomplete="off" placeholder="首次使用请设定课堂码" required></label>
           <p class="role-hint" id="codeHint">首次由教师设定课堂码并进入。</p>
           <button type="button" id="refreshState" class="role-link" hidden>刷新课堂状态</button>
@@ -55,7 +55,7 @@
           </div>
         </div>
         <form id="studentForm" class="role-form">
-          <label>课堂号<input id="sRoom" type="text" maxlength="24" value="ISAD-2026" required></label>
+          <label>课堂号<input id="sRoom" type="text" maxlength="24" placeholder="例如：ISAD-2026" autocomplete="off" required></label>
           <label>姓名 / 昵称<input id="sName" type="text" maxlength="40" placeholder="填写真实姓名用于签到" required></label>
           <p class="role-hint" id="studentHint">需填写教师端当前使用的课堂号，且姓名在本节课学生名单内；仅在教师开课期间可进入，课堂号没有老师开课或姓名不在名单都会被拦下。进入后先点「签到」，下课前点「签退」。</p>
           <button class="role-btn" type="submit">进入课堂</button>
@@ -170,9 +170,10 @@
     document.getElementById("teacherForm").addEventListener("submit", function(e){
       e.preventDefault();
       if(!stateReady){ hint("正在确认课堂状态，请稍候再点一次"); return; }
-      var room = document.getElementById("tRoom").value.trim() || "ISAD-2026";
+      var room = document.getElementById("tRoom").value.trim();
       var name = document.getElementById("tName").value.trim();
       var code = codeInput.value.trim();
+      if(!room){ hint("请填写课堂号（例如：ISAD-2026）"); return; }
       if(!name){ hint("请填写教师姓名"); return; }
       if(canResume()){
         CF.resumeTeacher().then(function(ok){
@@ -207,8 +208,9 @@
 
     document.getElementById("studentForm").addEventListener("submit", function(e){
       e.preventDefault();
-      var room = document.getElementById("sRoom").value.trim() || "ISAD-2026";
+      var room = document.getElementById("sRoom").value.trim();
       var name = document.getElementById("sName").value.trim();
+      if(!room){ fail("请填写课堂号（例如：ISAD-2026）"); return; }
       if(!name){ fail("请填写姓名"); return; }
       CF.enterAs("student", room, name).catch(function(err){ fail(err.message || "进入学生端失败"); });
     });
