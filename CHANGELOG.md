@@ -478,3 +478,24 @@
 - `npm test` → 7/7 组通过（12 个 JS 语法、12/12、15/15、93/93、120/120、数据入仓校验、9 个交付文件红线检查），证据见 `05-实施成果/tests/evidence/all-tests-output.txt`。
 - 时段规则：签到与签退任一段重叠/包含/跨越次日签到均拒绝；只填一段允许；开始=结束拒绝；发布后默认 `enabled: true`，非时段签到/签退 403。
 - 结束课堂：固化报告供课后查看，清空本房间互动数据并作废旧课堂码与教师会话，前端自动返回首页重新设码；设新码后上节课报告清理，全新一节课开始。
+
+
+## [1.10.0-w16] - 2026-12-25 — 优化「已有教师在线」判定：TTL 活跃心跳、离线释放与旧设备解绑
+
+用户反馈：已有教师在线的判定需要优化（此前只要有历史教师会话就永久判为在线，教师关闭页面后仍阻塞新课堂设码）。
+
+### 改动文件
+
+| 文件 | 改动类型 | 改动原因 |
+| --- | --- | --- |
+| `server/lan-server.js` | 修改 | `emptyDb()` 增 `sessionSeen`；新增 `TEACHER_TTL`（默认 150000ms，可用 `CLASSROOM_TEACHER_TTL_MS` 覆盖）、`sessionExists/touchSession/teacherOnline`；`/api/hello` 改以 TTL 内活跃会话计算 `hasTeacherSession/teacherOnline`，状态查询不续期，`teacherSessionValid` 按会话存在或绑定设备判定（离线仍可恢复）；`validTeacherToken` 续期；新增 `GET /api/teacher/ping` 心跳、`POST /api/teacher/offline` 主动离线（仅置 `sessionSeen=0` 保留恢复凭据）；`/api/sync` 教师身份带令牌时续期；`POST /api/code` 首次设码条件改为 `!db.code && !teacherOnline()`，成功后清空 `sessions/sessionSeen/teacherDevices` 并重新绑定当前设备；`/api/session/resume`、`/api/code/check` 维护 `sessionSeen`；结束课堂清空 `sessionSeen`。 |
+| `05-实施成果/demo/lan-cloud.js` | 修改 | 新增 20 秒教师在线心跳（独立于页面可见性与聚合轮询，切到 PPT/其他标签页仍在线）、`pagehide` 离线上报；`sync()` 教师身份附带令牌；`canResumeTeacher()` 改看 `teacherSessionValid`（与是否在线解耦）；`setDemoCode/resumeTeacher/checkTeacherCode/clearAll/leaveRoom` 同步心跳与离线状态。 |
+| `index.html` | 修改 | `canResume()` 只认本设备可恢复标记，不再要求教师当前在线；「已有教师在线」文案说明自动刷新，阻塞态每 3 秒刷新状态；原教师离线超时后自动切换为「设定本次课堂码」。 |
+| `05-实施成果/demo/verify-lan.js` | 修改 | 新增心跳续期、无效令牌心跳 403、主动离线、离线仍可恢复、聚合轮询续期、新课堂设码清旧设备绑定等 9 条断言；新增独立短 TTL 服务（`CLASSROOM_TEACHER_TTL_MS=2000`）15 条断言验证真实超时：持续心跳不再误判离线、超时自动离线、离线新教师可设码、旧设备/旧令牌失效、新教师在线期间仍禁止无令牌设码（120 → 144）。 |
+| `04-详细设计.md` / `06-测试报告.md` / `07-部署交付.md` / `08-AI交互过程证明.md` | 修改 | 同步 §4.6 教师在线判定（I-31）、REG-08 144/144、D7 版本与说明、D8 I-31 与 §5.19。 |
+
+### 验证
+
+- `npm test` → 7/7 组通过（12 个 JS 语法、12/12、15/15、93/93、144/144、数据入仓校验、9 个交付文件红线检查）。
+- 在线判定口径：会话最近活跃（写接口/心跳/sync）在 TTL 内才算在线；`/api/hello` 查询不续期；教师关闭/刷新页面立即上报离线，异常断开由 TTL 兜底；离线会话保留凭据供原设备恢复，新教师设码或结束课堂后旧会话/旧设备全部失效。
+- 课堂号与课堂码语义：课堂号是数据分区标识（默认 `ISAD-2026`），不需要每次不同；课堂码是教师进入的一次性口令，结束课堂后清空需重新设定，但也不要求每次不同（仅存哈希且一次性使用）。

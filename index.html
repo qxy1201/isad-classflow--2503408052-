@@ -94,6 +94,7 @@
     var localToken = (C && C.getTeacherToken) ? C.getTeacherToken() : null;
     var hasCode = false, hasSession = false, deviceResume = false, stateReady = false;
     var refreshBtn = document.getElementById("refreshState");
+    var stateTimer = null;
     tSubmit.disabled = true;
 
     badge.textContent = isLan ? "在线课堂" : "单机体验";
@@ -106,8 +107,9 @@
       }
     } catch(e){}
 
+    /* 原教师设备恢复：只看「本设备令牌/绑定设备是否仍有效」，与当前是否有其他教师在线解耦 */
     function canResume(){
-      return !!(isLan && hasSession && (deviceResume || !!localToken));
+      return !!(isLan && deviceResume);
     }
     function hint(msg){
       codeHint.textContent = msg;
@@ -133,14 +135,19 @@
         codeLabel.textContent = "已有教师在线";
         codeInput.placeholder = "请向原教师获取新课堂码";
         codeInput.required = true;
-        codeHint.textContent = "本课堂已有教师在线。若你是原教师，请回到设码时的设备点「恢复教师端」；或由原教师在工作台重设课堂码。";
+        codeHint.textContent = "本课堂已有教师在线（最近仍在活动）。若你是原教师，请回到设码时的设备点「恢复教师端」；原教师离开后本页会自动刷新为可设新课堂码。";
         tSubmit.textContent = "用新课堂码验证进入";
       } else {
         codeLabel.textContent = "设定本次课堂码";
         codeInput.placeholder = "首次使用由教师设定";
         codeInput.required = true;
-        codeHint.textContent = "设定后请记住，用来进入教师端；结束课堂后将自动回到这里重新设码。";
+        codeHint.textContent = "设定后请记住，用来进入教师端；结束课堂后将自动回到这里重新设码。原教师离线超时后也会自动释放。";
         tSubmit.textContent = "设定课堂码并进入教师端";
+      }
+      /* 仅「已有教师在线」阻塞态自动轮询：原教师离线后无需手动点刷新即可设码 */
+      if(stateTimer){ clearTimeout(stateTimer); stateTimer = null; }
+      if(stateReady && hasSession && !canResume() && !hasCode){
+        stateTimer = setTimeout(function(){ refreshCodeState(); }, 3000);
       }
     }
     function refreshCodeState(){

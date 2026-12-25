@@ -14,6 +14,8 @@ const ROOT = path.resolve(__dirname, "../..");
 const PORT = 18080 + (process.pid % 200);
 // 测试数据库落在仓库内（测试结束即删除），保证所有测试产物不离开本仓库
 const TMP_DB = path.join(ROOT, "05-实施成果/tests/.tmp-lan-db-" + process.pid + ".json");
+const PORT2 = PORT + 1;
+const TMP_DB2 = path.join(ROOT, "05-实施成果/tests/.tmp-lan-ttl-db-" + process.pid + ".json");
 const CODE = "lan-verify-code-2026";
 
 let pass = 0, fail = 0;
@@ -21,11 +23,11 @@ function ok(name, cond, detail){
   if(cond){ pass++; console.log("PASS  " + name); }
   else{ fail++; console.log("FAIL  " + name + (detail ? " -> " + detail : "")); }
 }
-function req(method, p, body){
+function req(method, p, body, port){
   return new Promise(function(resolve, reject){
     const data = body === undefined ? null : JSON.stringify(body);
     const r = http.request({
-      host: "127.0.0.1", port: PORT, path: p, method: method,
+      host: "127.0.0.1", port: port || PORT, path: p, method: method,
       headers: data ? {"Content-Type": "application/json", "Content-Length": Buffer.byteLength(data)} : {}
     }, function(res){
       let buf = "";
@@ -54,6 +56,23 @@ child.stdout.on("data", c => {
   if(bootLog.indexOf("已启动") > -1) readyResolve();
 });
 child.stderr.on("data", c => { bootLog += c.toString(); });
+
+let child2 = null;
+function spawnSecond(port, dbFile, extraEnv){
+  child2 = spawn(process.execPath, [path.join(ROOT, "server/lan-server.js")], {
+    env: Object.assign({}, process.env, {PORT: String(port), CLASSROOM_DB_FILE: dbFile}, extraEnv || {}),
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  return new Promise(function(resolve, reject){
+    const timer = setTimeout(() => reject(new Error("TTL 测试服务启动超时：" + log)), 8000);
+    child2.stdout.on("data", c => {
+      log += c.toString();
+      if(log.indexOf("已启动") > -1){ clearTimeout(timer); resolve(); }
+    });
+    child2.stderr.on("data", c => { log += c.toString(); });
+  });
+}
 
 (async function(){
   try {
@@ -102,7 +121,7 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     ok("错误课堂码被拒", r.json.ok === false);
     r = await req("GET", "/api/hello");
     ok("课堂码用后即作废（hasCode=false，不卡死在验证页）", r.json.hasCode === false);
-    ok("服务端保留教师会话（可凭令牌恢复）", r.json.hasTeacherSession === true);
+    ok("服务端保留教师会话（可凭令牌恢复）", r.json.hasTeacherSession === true && r.json.teacherOnline === true);
     r = await req("POST", "/api/code", {code: "student-takeover"});
     ok("已有教师在线时学生无权重设课堂码", r.status === 403);
     r = await req("POST", "/api/code", {code: CODE + "-2", token: teacherToken});
@@ -123,6 +142,22 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     ok("恢复后旧教师令牌已轮换失效", r.json.teacherSessionValid === false);
     r = await req("POST", "/api/roster", {token: resumedToken, roster: '{"学生":[{"学号":"2503408052","姓名":"瞿欣媛"}]}'});
     ok("恢复后的新令牌具备教师写权限", r.status === 200 && r.json.ok === true);
+
+    /* 教师在线判定：心跳续期 / 主动离线 / 状态查询不误续期 / 离线设备仍可恢复 */
+    r = await req("GET", "/api/teacher/ping?token=" + encodeURIComponent(resumedToken));
+    ok("教师端心跳续期成功", r.status === 200 && r.json.online === true && typeof r.json.ttlMs === "number");
+    r = await req("GET", "/api/teacher/ping?token=invalid-teacher-token");
+    ok("无效令牌心跳被拒", r.status === 403 && r.json.online === false);
+    r = await req("POST", "/api/teacher/offline", {token: resumedToken});
+    ok("教师主动离线后不再计为在线", r.status === 200 && r.json.online === false);
+    r = await req("GET", "/api/hello");
+    ok("离线后 hasTeacherSession=false 且会话凭据保留", r.json.hasTeacherSession === false && r.json.teacherOnline === false && r.json.hasCode === false);
+    r = await req("GET", "/api/hello?deviceId=teacher-dev-1&token=" + encodeURIComponent(resumedToken));
+    ok("离线教师设备仍可识别为可恢复（teacherSessionValid=true）", r.json.teacherSessionValid === true && r.json.hasTeacherSession === false);
+    r = await req("GET", "/api/sync?room=ISAD-2026&sinceDm=0&sinceQ=0&sinceAtt=0&role=teacher&token=" + encodeURIComponent(resumedToken));
+    ok("教师端聚合轮询会刷新在线状态", r.status === 200 && r.json.ok === true);
+    r = await req("GET", "/api/hello");
+    ok("轮询后教师恢复在线", r.json.hasTeacherSession === true && r.json.teacherOnline === true);
 
     r = await req("POST", "/api/danmaku", {identity: student, text: "局域网弹幕测试"});
     ok("学生发弹幕成功", r.status === 200 && r.json.length === 1);
@@ -298,6 +333,51 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     ok("新课堂可无需旧令牌直接设定新课堂码", r.status === 200 && r.json.ok === true);
     r = await req("GET", "/api/report?room=ISAD-2026&name=" + encodeURIComponent(student.nickname));
     ok("新课堂码生效后上节课报告已清理", r.json.ended === false && !r.json.report);
+    r = await req("GET", "/api/hello?deviceId=teacher-dev-1");
+    ok("新课堂设码后旧教师设备绑定已清除", r.json.teacherSessionValid === false && r.json.hasTeacherSession === false);
+    r = await req("POST", "/api/session/resume", {deviceId: "teacher-dev-1"});
+    ok("新课堂设码后旧教师设备不能恢复教师端", r.status === 403);
+
+    /* 在线状态 TTL 过期场景：独立短 TTL 服务（CLASSROOM_TEACHER_TTL_MS=2000）验证真实超时 */
+    const TTL = 2000;
+    await spawnSecond(PORT2, TMP_DB2, {CLASSROOM_TEACHER_TTL_MS: String(TTL)});
+    const req2 = (m, p, b) => req(m, p, b, PORT2);
+    const sleep = ms => new Promise(res => setTimeout(res, ms));
+    r = await req2("GET", "/api/hello");
+    ok("TTL 场景：初始无教师在线", r.json.hasTeacherSession === false && r.json.teacherOnline === false && r.json.teacherOnlineTtlMs === TTL);
+    r = await req2("POST", "/api/code", {code: "ttl-code-2026", deviceId: "ttl-dev-a"});
+    ok("TTL 场景：首次设码成功", r.status === 200 && r.json.ok === true);
+    r = await req2("POST", "/api/code/check", {code: "ttl-code-2026", deviceId: "ttl-dev-a"});
+    const ttlTokA = r.json.token;
+    ok("TTL 场景：教师验证进入并计为在线", typeof ttlTokA === "string" && (await req2("GET", "/api/hello")).json.hasTeacherSession === true);
+    await sleep(900);
+    r = await req2("GET", "/api/teacher/ping?token=" + encodeURIComponent(ttlTokA));
+    ok("TTL 场景：心跳续期成功", r.status === 200 && r.json.online === true);
+    await sleep(900);
+    r = await req2("GET", "/api/hello");
+    ok("TTL 场景：持续心跳不会误判离线", r.json.hasTeacherSession === true && r.json.teacherOnline === true);
+    await sleep(2300);
+    r = await req2("GET", "/api/hello");
+    ok("TTL 场景：超过 TTL 无心跳自动判离线", r.json.hasTeacherSession === false && r.json.teacherOnline === false && r.json.hasCode === false);
+    r = await req2("GET", "/api/hello?deviceId=ttl-dev-a");
+    ok("TTL 场景：离线后原教师设备仍标记可恢复", r.json.teacherSessionValid === true && r.json.hasTeacherSession === false);
+    r = await req2("GET", "/api/hello?deviceId=ttl-dev-b");
+    ok("TTL 场景：其他设备不可恢复教师端", r.json.teacherSessionValid === false);
+    r = await req2("POST", "/api/code", {code: "ttl-new-2026", deviceId: "ttl-dev-b"});
+    ok("TTL 场景：教师离线后新教师可无令牌设新码", r.status === 200 && r.json.ok === true);
+    r = await req2("GET", "/api/hello?deviceId=ttl-dev-a");
+    ok("TTL 场景：新码设定后旧教师设备失效", r.json.teacherSessionValid === false);
+    r = await req2("POST", "/api/session/resume", {deviceId: "ttl-dev-a"});
+    ok("TTL 场景：旧教师设备不能恢复", r.status === 403);
+    r = await req2("GET", "/api/teacher/ping?token=" + encodeURIComponent(ttlTokA));
+    ok("TTL 场景：旧令牌心跳被拒", r.status === 403);
+    r = await req2("POST", "/api/code/check", {code: "ttl-new-2026", deviceId: "ttl-dev-b"});
+    const ttlTokB = r.json.token;
+    ok("TTL 场景：新教师用新码进入", typeof ttlTokB === "string");
+    r = await req2("GET", "/api/hello");
+    ok("TTL 场景：新教师在线", r.json.hasTeacherSession === true && r.json.teacherOnline === true && r.json.hasCode === false);
+    r = await req2("POST", "/api/code", {code: "ttl-hijack", deviceId: "ttl-dev-c"});
+    ok("TTL 场景：新教师在线期间仍禁止无令牌设码", r.status === 403);
 
     r = await req("POST", "/api/reset", {});
     ok("重置接口清空数据", r.json.ok === true);
@@ -326,7 +406,9 @@ child.stderr.on("data", c => { bootLog += c.toString(); });
     console.log("FAIL  测试执行异常 -> " + e.message);
   } finally {
     child.kill();
+    if(child2) child2.kill();
     try { fs.unlinkSync(TMP_DB); } catch(e){}
+    try { fs.unlinkSync(TMP_DB2); } catch(e){}
     process.exit(fail ? 1 : 0);
   }
 })();

@@ -30,7 +30,7 @@ function emptyDb(){
   return {
     danmaku: [], questions: [], answers: [],
     seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0},
-    code: null, usedCodes: [], sessions: [], teacherDevices: [], roster: null,
+    code: null, usedCodes: [], sessions: [], sessionSeen: {}, teacherDevices: [], roster: null,
     attendance: {}, deviceNames: {}, attendanceLog: [],
     attWindow: null, reports: {}
   };
@@ -72,6 +72,38 @@ function presenceKey(room, name){ return trim(room || "ISAD-2026") + "::" + trim
 function prunePresence(){
   var now = Date.now();
   Object.keys(presence).forEach(function(k){ if(now - presence[k].lastSeen > PRESENCE_TTL) delete presence[k]; });
+}
+/* 教师在线判定：会话最近一次活跃（令牌使用/心跳轮询）在 TTL 内才算在线（默认 150 秒，可用环境变量覆盖）。
+   主动离线或被清理时仅把 sessionSeen 归零/删除，不立即销毁会话凭据，原教师设备仍可恢复；
+   新课堂设定课堂码或结束课堂会清空旧会话与旧教师设备，避免旧设备永久占用教师端。 */
+var TEACHER_TTL = parseInt(process.env.CLASSROOM_TEACHER_TTL_MS || "150000", 10);
+if(!(TEACHER_TTL > 0)) TEACHER_TTL = 150000;
+function sessionSeenMap(){
+  if(!db.sessionSeen || typeof db.sessionSeen !== "object") db.sessionSeen = {};
+  return db.sessionSeen;
+}
+function sessionExists(token){
+  var t = trim(token);
+  return !!(t && Array.isArray(db.sessions) && db.sessions.indexOf(t) > -1);
+}
+function trimSessionSeen(){
+  var seen = sessionSeenMap();
+  Object.keys(seen).forEach(function(t){ if(!Array.isArray(db.sessions) || db.sessions.indexOf(t) === -1) delete seen[t]; });
+}
+function touchSession(token){
+  if(!sessionExists(token)) return false;
+  sessionSeenMap()[trim(token)] = Date.now();
+  return true;
+}
+/* 是否存在在线教师：只认 TTL 内活跃过的会话，不再把历史会话当成在线 */
+function teacherOnline(){
+  if(!Array.isArray(db.sessions) || !db.sessions.length) return false;
+  var seen = sessionSeenMap(), now = Date.now();
+  for(var i = 0; i < db.sessions.length; i++){
+    var ts = seen[db.sessions[i]];
+    if(typeof ts === "number" && ts > 0 && now - ts <= TEACHER_TTL) return true;
+  }
+  return false;
 }
 /* 教师发布的签到/签退允许时间段：HH:MM（本地时间），支持跨零点（如 23:50–00:20） */
 function hhmmNow(){ var d = new Date(); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
@@ -414,28 +446,58 @@ function handleApi(req, res, url){
   if(p === "/api/hello" && req.method === "GET"){
     var helloToken = trim(q.get("token") || "");
     var helloDevice = trim(q.get("deviceId") || "");
-    var byToken = validTeacherToken(helloToken);
+    /* 状态查询只读取，不续期在线：仅真正使用教师端/心跳（sync/ping/写接口）才刷新活跃时间 */
+    var online = teacherOnline();
+    var byToken = sessionExists(helloToken);
     var byDevice = !!(helloDevice && teacherDevices().indexOf(helloDevice) > -1 && db.sessions.length > 0);
     send(res, 200, {ok: true, mode: "lan", room: "ISAD-2026", hasCode: !!db.code,
-      hasTeacherSession: db.sessions.length > 0,
+      hasTeacherSession: online,
+      teacherOnline: online,
       teacherSessionValid: byToken || byDevice,
+      teacherOnlineTtlMs: TEACHER_TTL,
       lanIps: lanIps(), port: PORT});
     return;
   }
-  /* 原教师恢复会话：认教师令牌或当初设码/验码的设备（均在课堂码核验时绑定），成功后轮换令牌 */
+  /* 教师端在线心跳：TTL 内有效令牌续期；供隐藏标签页/切到其他应用时仍判定在线 */
+  if(p === "/api/teacher/ping" && req.method === "GET"){
+    var pingTok = trim(q.get("token") || "");
+    if(!touchSession(pingTok)){
+      send(res, 403, {ok: false, online: false, error: "教师会话已失效，请重新验证或恢复教师端"});
+      return;
+    }
+    persist();
+    send(res, 200, {ok: true, online: true, ttlMs: TEACHER_TTL});
+    return;
+  }
+  /* 教师主动离线（关闭/刷新页面时上报）：保留会话凭据供本设备恢复，但不再计入在线 */
+  if(p === "/api/teacher/offline" && req.method === "POST"){
+    readBody(req).then(function(b){
+      var offTok = trim(b.token || "");
+      if(sessionExists(offTok)){ sessionSeenMap()[offTok] = 0; persist(); }
+      send(res, 200, {ok: true, online: false});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
+    return;
+  }
+  /* 原教师恢复会话：认教师令牌（会话仍存在即可，含已离线）或当初设码/验码的设备，成功后轮换令牌并重新计入在线 */
   if(p === "/api/session/resume" && req.method === "POST"){
     readBody(req).then(function(b){
       var token = trim(b.token || b.teacherToken);
       var dev = trim(b.deviceId);
-      var byToken = validTeacherToken(token);
+      var byToken = sessionExists(token);
       var byDevice = !!(dev && teacherDevices().indexOf(dev) > -1 && db.sessions.length > 0);
       if(!byToken && !byDevice){
         send(res, 403, {error: "仅原教师设备或持教师令牌可恢复教师端"}); return;
       }
       var fresh = crypto.randomBytes(16).toString("hex");
-      if(byToken) db.sessions[db.sessions.indexOf(token)] = fresh;
-      else if(byDevice) db.sessions = [fresh]; /* 设备恢复同样作废旧令牌，只留一个新会话 */
-      else { db.sessions.push(fresh); db.sessions = db.sessions.slice(-20); }
+      if(byToken){
+        db.sessions[db.sessions.indexOf(token)] = fresh;
+        delete sessionSeenMap()[token];
+      } else {
+        db.sessions = [fresh]; /* 设备恢复同样作废旧令牌，只留一个新会话 */
+        db.sessionSeen = {};
+      }
+      sessionSeenMap()[fresh] = Date.now();
+      trimSessionSeen();
       rememberTeacherDevice(dev);
       persist();
       send(res, 200, {ok: true, token: fresh});
@@ -446,18 +508,26 @@ function handleApi(req, res, url){
     readBody(req).then(function(b){
       var code = trim(b.code);
       if(!code){ send(res, 400, {error: "课堂码不能为空"}); return; }
-      /* 首次设定：教师先打开即可设定；已有码或已有教师会话后：必须持教师会话 token 才能重设。
+      /* 首次设定：仅当「没有待验证的码」且「没有真实在线的教师」时允许任意人首次设码；
+         教师在线（TTL 内活跃）或码已存在时必须持教师会话令牌才能重设。
+         已离线/过期会话不再阻塞新教师设码；新码会清空旧会话与旧教师设备绑定。
          不信任 remoteAddress=127.0.0.1，避免在线发布经代理转发时把远程请求误判为本机教师。 */
-      var firstCode = !db.code && !(db.sessions && db.sessions.length);
+      var online = teacherOnline();
+      var firstCode = !db.code && !online;
       if(!firstCode){
         if(!validTeacherToken(b.token || b.teacherToken)){
-          send(res, 403, {error: "已有教师在线，仅教师端可重设课堂码"}); return;
+          send(res, 403, {ok: false, error: online
+            ? "已有教师在线，仅教师端可重设课堂码"
+            : "已存在待验证的课堂码，请直接输入该课堂码验证进入"});
+          return;
         }
       }
-      rememberTeacherDevice(b.deviceId);
       db.code = {algo: "sha256", hash: sha256(code)};
       db.usedCodes = [];
       db.sessions = [];
+      db.sessionSeen = {};
+      db.teacherDevices = [];
+      rememberTeacherDevice(b.deviceId);
       /* 新课堂开始：上一节课的固化报告随新课堂码刷新而清理（结束课堂后、设新码前仍可查看） */
       if(firstCode && db.reports) db.reports = {};
       persist();
@@ -480,6 +550,8 @@ function handleApi(req, res, url){
       var token = crypto.randomBytes(16).toString("hex");
       db.sessions.push(token);
       db.sessions = db.sessions.slice(-20);
+      sessionSeenMap()[token] = Date.now();
+      trimSessionSeen();
       persist();
       send(res, 200, {ok: true, token: token});
     }).catch(function(e){ send(res, 400, {error: e.message}); });
@@ -734,6 +806,11 @@ function handleApi(req, res, url){
         }
       }
     }
+    /* 教师端聚合轮询同时作为在线心跳：仅教师身份且携带有效令牌时续期 */
+    if(q.get("role") === "teacher"){
+      var syncTok = trim(q.get("token") || "");
+      if(syncTok && touchSession(syncTok)) persist();
+    }
     var sDm = parseInt(q.get("sinceDm"), 10) || 0;
     var sQ = parseInt(q.get("sinceQ"), 10) || 0;
     var sAtt = parseInt(q.get("sinceAtt"), 10) || 0;
@@ -794,6 +871,7 @@ function handleApi(req, res, url){
       db.code = null;
       db.usedCodes = [];
       db.sessions = [];
+      db.sessionSeen = {};
       db.teacherDevices = [];
       presence = {};
       persist();

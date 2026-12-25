@@ -32,11 +32,13 @@
   function setIdentity(role, room, nickname){
     state.identity = {role: role, room: trim(room) || CFG.defaultRoom, nickname: trim(nickname) || "同学"};
     try { localStorage.setItem(ID_KEY, JSON.stringify(state.identity)); } catch(e){}
+    syncHeartbeat();
     return state.identity;
   }
   function clearIdentity(){
     state.identity = null;
     try { localStorage.removeItem(ID_KEY); } catch(e){}
+    syncHeartbeat();
   }
   /* 同课堂同姓名只允许一台设备在线：进入时占用、心跳续期、切换身份释放 */
   function enterRoom(role, room, nickname){
@@ -48,6 +50,12 @@
   function leaveRoom(){
     var id = state.identity;
     if(!id) return Promise.resolve(true);
+    if(id.role === "teacher"){
+      /* 教师切换身份：主动上报离线，不再占用「教师在线」，本设备令牌仍可恢复 */
+      var tok = getTeacherToken();
+      if(tok) return api("/api/teacher/offline", "POST", {token: tok}).then(function(){ return true; }).catch(function(){ return true; });
+      return Promise.resolve(true);
+    }
     return api("/api/leave", "POST", {identity: id, deviceId: getDeviceId()})
       .then(function(){ return true; }).catch(function(){ return false; });
   }
@@ -93,6 +101,38 @@
     return state.token;
   }
   function getTeacherToken(){ return state.token || loadToken(); }
+  /* ---------------- 教师在线心跳（与轮询分离：切到其他标签页/PPT 时仍保持在线） ---------------- */
+  var hbTimer = null;
+  var HB_MS = 20000;
+  function pingTeacher(){
+    var tok = getTeacherToken();
+    if(!tok || !state.identity || state.identity.role !== "teacher") return;
+    api("/api/teacher/ping?token=" + encodeURIComponent(tok), "GET").catch(function(){});
+  }
+  function syncHeartbeat(){
+    var should = !!(state.identity && state.identity.role === "teacher" && getTeacherToken());
+    if(should){
+      if(!hbTimer && typeof setInterval === "function"){
+        hbTimer = setInterval(pingTeacher, HB_MS);
+        pingTeacher();
+      }
+    } else if(hbTimer){
+      clearInterval(hbTimer); hbTimer = null;
+    }
+  }
+  /* 关闭/刷新页面时上报离线，避免教师已离开仍显示「已有教师在线」 */
+  function beaconTeacherOffline(){
+    var tok = getTeacherToken();
+    if(!tok || !state.identity || state.identity.role !== "teacher") return;
+    if(typeof fetch !== "function") return;
+    try {
+      fetch(withShare("/api/teacher/offline"), {
+        method: "POST", keepalive: true,
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({token: tok})
+      }).catch(function(){});
+    } catch(e){}
+  }
   function setDemoCode(raw, token){
     var code = trim(raw);
     if(!code) return Promise.resolve(false);
@@ -102,6 +142,7 @@
     return api("/api/code", "POST", body).then(function(){
       state.token = null;
       try { localStorage.removeItem(TOKEN_KEY); } catch(e){}
+      syncHeartbeat();
       return true;
     }).catch(function(){ return false; });
   }
@@ -111,11 +152,12 @@
   function hasTeacherSession(){
     return api("/api/hello", "GET").then(function(d){ return !!(d && d.hasTeacherSession); }).catch(function(){ return false; });
   }
-  /* 本设备（令牌或当初设码/验码的设备）能否免码恢复教师端 */
+  /* 本设备（令牌或当初设码/验码的设备）能否免码恢复教师端：与「教师是否在线」解耦，
+     即使教师暂时离线，只要会话未被新码/结束课堂清掉，本设备仍可一键恢复 */
   function canResumeTeacher(){
     var dev = getDeviceId(), tok = getTeacherToken();
-    return api("/api/hello?deviceId=" + encodeURIComponent(dev), "GET")
-      .then(function(d){ return !!(d && d.hasTeacherSession && (d.teacherSessionValid || !!tok)); })
+    return api("/api/hello?deviceId=" + encodeURIComponent(dev) + (tok ? "&token=" + encodeURIComponent(tok) : ""), "GET")
+      .then(function(d){ return !!(d && d.teacherSessionValid); })
       .catch(function(){ return false; });
   }
   /* 原教师恢复：服务端校验令牌或设备后轮换令牌，避免旧令牌长期有效 */
@@ -125,6 +167,7 @@
         if(!(d && d.ok && d.token)) throw new Error("恢复教师端失败");
         state.token = d.token;
         try { localStorage.setItem(TOKEN_KEY, d.token); } catch(e){}
+        syncHeartbeat();
         return true;
       });
   }
@@ -136,6 +179,7 @@
           state.token = d.token;
           try { localStorage.setItem(TOKEN_KEY, d.token); } catch(e){}
         }
+        syncHeartbeat();
         return true;
       })
       .catch(function(){ return false; });
@@ -227,11 +271,13 @@
   function sync(since){
     var s = since || {};
     var me = state.identity;
+    var syncTok = (me && me.role === "teacher") ? getTeacherToken() : "";
     return api("/api/sync?room=" + encodeURIComponent(roomOf()) +
       "&sinceDm=" + (parseInt(s.dm, 10) || 0) +
       "&sinceQ=" + (parseInt(s.q, 10) || 0) +
       "&sinceAtt=" + (parseInt(s.att, 10) || 0) +
-      (me ? "&role=" + encodeURIComponent(me.role) + "&name=" + encodeURIComponent(me.nickname) + "&deviceId=" + encodeURIComponent(getDeviceId()) : ""), "GET");
+      (me ? "&role=" + encodeURIComponent(me.role) + "&name=" + encodeURIComponent(me.nickname) + "&deviceId=" + encodeURIComponent(getDeviceId()) : "") +
+      (syncTok ? "&token=" + encodeURIComponent(syncTok) : ""), "GET");
   }
   function poll(task, ms){
     var timer = null, stopped = false;
@@ -251,11 +297,16 @@
         localStorage.removeItem(TOKEN_KEY);
       } catch(e){}
       clearIdentity();
+      syncHeartbeat();
     });
   }
 
   state.identity = loadIdentity();
   loadToken();
+  syncHeartbeat();
+  if(typeof window !== "undefined" && window.addEventListener){
+    window.addEventListener("pagehide", beaconTeacherOffline);
+  }
   window.ClassFlowCloud = {
     config: CFG,
     ready: function(){ return api("/api/hello", "GET").then(function(){ return true; }); },
