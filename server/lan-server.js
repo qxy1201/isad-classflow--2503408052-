@@ -33,7 +33,7 @@ function emptyDb(){
     code: null, lastCode: null, classActive: false, classSeenAt: 0,
     usedCodes: [], sessions: [], sessionSeen: {}, teacherDevices: [], roster: null,
     attendance: {}, deviceNames: {}, attendanceLog: [],
-    attWindow: null, reports: {}, reportHistory: []
+    attWindow: null, reports: {}, reportHistory: [], reportShares: []
   };
 }
 
@@ -216,6 +216,32 @@ function reportChoiceLabel(q, opts, choice){
   if(type === "judge") return opts[choice] || (choice === 0 ? "正确" : choice === 1 ? "错误" : "—");
   return ("ABCDE"[choice] || "?") + ". " + (opts[choice] || "");
 }
+/* 课堂参与画像（仅教师详细报告返回，不进学生投影）：
+   四维评分 = 考勤 25（已签到 15 / 已签退 25）+ 作答 30（作答题目占比）+ 正确率 25（客观题正确率）+ 互动 20（弹幕最多 4 条）
+   silent = 本节课既未作答也未发弹幕的学生（建议教师重点关注） */
+function buildParticipation(questions, students){
+  var totalQ = (questions || []).length;
+  var profiles = (students || []).map(function(st){
+    var attScore = st.attendance === "已签退" ? 25 : st.attendance === "已签到" ? 15 : 0;
+    var ansScore = totalQ ? Math.min(1, (st.answered || 0) / totalQ) * 30 : 0;
+    var accScore = (st.objectiveAnswered && st.accuracy != null) ? st.accuracy / 100 * 25 : 0;
+    var dmScore = Math.min(st.danmaku || 0, 4) / 4 * 20;
+    var score = Math.round(attScore + ansScore + accScore + dmScore);
+    var level = score >= 60 ? "活跃" : score >= 30 ? "一般" : "待关注";
+    return {name: st.name, score: score, level: level, attendance: st.attendance, answered: st.answered || 0, accuracy: st.accuracy, danmaku: st.danmaku || 0};
+  }).sort(function(a, b){ if(b.score !== a.score) return b.score - a.score; return a.name.localeCompare(b.name, "zh-CN"); });
+  var silentNames = profiles.filter(function(p){ return p.answered === 0 && p.danmaku === 0; }).map(function(p){ return p.name; });
+  var countLevel = function(lv){ return profiles.filter(function(p){ return p.level === lv; }).length; };
+  return {
+    formula: "考勤25（已签到15/已签退25）+ 作答30（作答题目占比）+ 正确率25（客观题正确率）+ 互动20（弹幕最多4条计满）",
+    total: profiles.length,
+    activeCount: countLevel("活跃"), normalCount: countLevel("一般"), quietCount: countLevel("待关注"),
+    silentCount: silentNames.length, silentNames: silentNames,
+    top: profiles.slice(0, 5),
+    students: profiles
+  };
+}
+
 /* 课堂报告：仅统计已发布题目；同一学生对同一题多次提交取最后一次；选项/判断题按 answer_index 判正确 */
 function buildReport(room){
   var r = trim(room) || "ISAD-2026";
@@ -330,6 +356,7 @@ function buildReport(room){
     },
     questions: questions,
     students: students,
+    participation: buildParticipation(questions, students),
     danmaku: {total: dm.length, visible: dm.filter(function(x){ return x.visible !== false; }).length, participants: Object.keys(dmNicks).length}
   };
 }
@@ -375,9 +402,11 @@ function archiveReport(room, record){
   }
   return id;
 }
-function reportBrief(entry){
+/* 往期报告摘要：列表只给班级汇总；带姓名时追加该生本人的正确率摘要（仅本人投影口径），
+   供前端绘制「往期趋势对比」（班级正确率 vs 我的正确率），仍不含其他同学姓名与答卷 */
+function reportBrief(entry, name){
   var s = (entry.report && entry.report.summary) || {};
-  return {
+  var brief = {
     id: entry.id, room: entry.room, endedAt: entry.ended_at || "",
     generatedAt: (entry.report && entry.report.generatedAt) || "",
     summary: {
@@ -387,6 +416,31 @@ function reportBrief(entry){
       attendanceIn: s.attendanceIn || 0,
       totalDanmaku: s.totalDanmaku || 0
     }
+  };
+  var nm = trim(name);
+  if(nm){
+    var st = ((entry.report && entry.report.students) || []).filter(function(x){ return x.name === nm; })[0];
+    brief.mine = st ? {answered: st.answered || 0, accuracy: (st.accuracy == null ? null : st.accuracy), danmaku: st.danmaku || 0, attendance: st.attendance || "未签到"} : null;
+  }
+  return brief;
+}
+/* 只读报告分享：教师把已固化报告冻结为只读快照，生成带有效期的只读链接；
+   持有链接者只能查看与导出，不能进入课堂、不能修改数据；过期或重置即失效 */
+var SHARE_TTL_MS = 7 * 24 * 3600 * 1000;
+function pruneReportShares(){
+  if(!Array.isArray(db.reportShares)) db.reportShares = [];
+  var now = Date.now();
+  db.reportShares = db.reportShares.filter(function(sh){
+    var exp = Date.parse(sh.expires_at || "");
+    return !(exp && exp < now);
+  }).slice(-50);
+  return db.reportShares;
+}
+function publicShare(rec){
+  return {
+    ok: true, readOnly: true, room: rec.room, createdAt: rec.created_at || "",
+    expiresAt: rec.expires_at || "", endedAt: rec.ended_at || "",
+    report: rec.report
   };
 }
 
@@ -937,9 +991,50 @@ function handleApi(req, res, url){
       send(res, 200, {ok: true, id: hit.id, room: hit.room, endedAt: hit.ended_at, report: histView});
       return;
     }
+    var histName = trim(q.get("name") || "");
     var histList = hist.filter(function(x){ return x.room === histRoom && x.report; })
-      .slice().reverse().map(reportBrief);
+      .slice().reverse().map(function(x){ return reportBrief(x, histName); });
     send(res, 200, {ok: true, room: histRoom, reports: histList});
+    return;
+  }
+  /* 只读报告分享：教师生成只读快照链接（需教师令牌），任何人持链接只读查看，7 天过期；
+     只读视图不含进入课堂/改数据的入口，所有写接口仍照常校验身份与课堂状态 */
+  if(p === "/api/report/share" && req.method === "POST"){
+    readBody(req).then(function(b){
+      if(!validTeacherToken(b.token || b.teacherToken)){
+        send(res, 403, {ok: false, error: "仅教师端可生成只读分享链接"}); return;
+      }
+      var shRoom = trim(b.room) || "ISAD-2026";
+      var shReportId = trim(b.reportId || "");
+      var snap = null, endedAt = "";
+      if(shReportId){
+        var hitHist = (Array.isArray(db.reportHistory) ? db.reportHistory : []).filter(function(x){ return x.id === shReportId && x.room === shRoom && x.report; })[0];
+        if(hitHist){ snap = hitHist.report; endedAt = hitHist.ended_at || snap.endedAt || ""; }
+      } else {
+        var recCur = db.reports ? db.reports[shRoom] : null;
+        if(recCur && recCur.report){ snap = recCur.report; endedAt = recCur.ended_at || snap.endedAt || ""; }
+      }
+      if(!snap){ send(res, 404, {ok: false, error: "暂无已固化报告可分享，请先结束课堂生成报告"}); return; }
+      pruneReportShares();
+      var shToken = crypto.randomBytes(12).toString("hex");
+      var expiresAt = new Date(Date.now() + SHARE_TTL_MS).toISOString();
+      db.reportShares.push({
+        token: shToken, room: shRoom, created_at: nowIso(), expires_at: expiresAt,
+        ended_at: endedAt, created_by: trim(b.by || ""), source: shReportId || "current",
+        report: JSON.parse(JSON.stringify(snap))
+      });
+      pruneReportShares();
+      persist();
+      send(res, 200, {ok: true, readOnly: true, token: shToken, expiresAt: expiresAt, room: shRoom});
+    }).catch(function(e){ send(res, 400, {ok: false, error: e.message}); });
+    return;
+  }
+  if(p === "/api/report/shared" && req.method === "GET"){
+    var shTok = trim(q.get("token") || "");
+    pruneReportShares();
+    var shHit = shTok ? db.reportShares.filter(function(x){ return x.token === shTok; })[0] : null;
+    if(!shHit){ send(res, 404, {ok: false, error: "只读分享链接不存在或已过期"}); return; }
+    send(res, 200, publicShare(shHit));
     return;
   }
   /* 课堂报告：教师端详细报告（需教师令牌），学生端在课堂结束后只看本人投影 */

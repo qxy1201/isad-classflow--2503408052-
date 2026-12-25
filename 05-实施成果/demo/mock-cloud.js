@@ -27,7 +27,7 @@
     identity: null,
     usedTeacherCodes: [],
     presence: {},
-    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
+    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], reportShares: [], classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
   };
 
   function trim(v){ return String(v == null ? "" : v).trim(); }
@@ -502,7 +502,31 @@
         attendanceIn: snap.count.in, attendanceOut: snap.count.out
       },
       questions: questions, students: students,
+      participation: buildMockParticipation(questions, students),
       danmaku: {total: dm.length, visible: dm.filter(function(x){ return x.visible !== false; }).length, participants: Object.keys(dmNicks).length}
+    };
+  }
+  /* 课堂参与画像（与局域网服务端口径一致，仅教师详细报告返回，不进学生投影） */
+  function buildMockParticipation(questions, students){
+    var totalQ = (questions || []).length;
+    var profiles = (students || []).map(function(st){
+      var attScore = st.attendance === "已签退" ? 25 : st.attendance === "已签到" ? 15 : 0;
+      var ansScore = totalQ ? Math.min(1, (st.answered || 0) / totalQ) * 30 : 0;
+      var accScore = (st.objectiveAnswered && st.accuracy != null) ? st.accuracy / 100 * 25 : 0;
+      var dmScore = Math.min(st.danmaku || 0, 4) / 4 * 20;
+      var score = Math.round(attScore + ansScore + accScore + dmScore);
+      var level = score >= 60 ? "活跃" : score >= 30 ? "一般" : "待关注";
+      return {name: st.name, score: score, level: level, attendance: st.attendance, answered: st.answered || 0, accuracy: st.accuracy, danmaku: st.danmaku || 0};
+    }).sort(function(a, b){ if(b.score !== a.score) return b.score - a.score; return a.name.localeCompare(b.name, "zh-CN"); });
+    var silentNames = profiles.filter(function(p){ return p.answered === 0 && p.danmaku === 0; }).map(function(p){ return p.name; });
+    var countLevel = function(lv){ return profiles.filter(function(p){ return p.level === lv; }).length; };
+    return {
+      formula: "考勤25（已签到15/已签退25）+ 作答30（作答题目占比）+ 正确率25（客观题正确率）+ 互动20（弹幕最多4条计满）",
+      total: profiles.length,
+      activeCount: countLevel("活跃"), normalCount: countLevel("一般"), quietCount: countLevel("待关注"),
+      silentCount: silentNames.length, silentNames: silentNames,
+      top: profiles.slice(0, 5),
+      students: profiles
     };
   }
   function projectStudentReport(full, name){
@@ -571,15 +595,21 @@
 
   /* 往期课堂报告（非开课时间学生可回看，但不能进入上课页面）：
      列表只给摘要；回看走 projectStudentReport 投影，不含他人姓名与答卷 */
-  function listPastReports(room){
+  function listPastReports(room, name){
     var r = trim(room) || CFG.defaultRoom;
+    var nm = trim(name);
     var hist = Array.isArray(state.data.reportHistory) ? state.data.reportHistory : [];
     return Promise.resolve(hist.filter(function(x){ return x.room === r && x.report; }).slice().reverse().map(function(x){
       var hs = (x.report && x.report.summary) || {};
-      return {id: x.id, room: x.room, endedAt: x.ended_at || "", generatedAt: (x.report && x.report.generatedAt) || "",
+      var item = {id: x.id, room: x.room, endedAt: x.ended_at || "", generatedAt: (x.report && x.report.generatedAt) || "",
         summary: {totalQuestions: hs.totalQuestions || 0, participantsAnswered: hs.participantsAnswered || 0,
           overallAccuracy: (hs.overallAccuracy == null ? null : hs.overallAccuracy),
           attendanceIn: hs.attendanceIn || 0, totalDanmaku: hs.totalDanmaku || 0}};
+      if(nm){
+        var st = ((x.report && x.report.students) || []).filter(function(s){ return s.name === nm; })[0];
+        item.mine = st ? {answered: st.answered || 0, accuracy: (st.accuracy == null ? null : st.accuracy), danmaku: st.danmaku || 0, attendance: st.attendance || "未签到"} : null;
+      }
+      return item;
     }));
   }
   function fetchPastReport(id, name, room){
@@ -589,6 +619,41 @@
     var sr = projectStudentReport(hit.report, name || "");
     sr.endedAt = hit.ended_at || sr.endedAt || "";
     return Promise.resolve({ok: true, id: hit.id, room: hit.room, endedAt: hit.ended_at || "", report: sr});
+  }
+  /* 只读报告分享（单机模式同口径）：教师生成冻结快照 + 有效期，持链接者只能只读查看；
+     快照存本浏览器 localStorage（同一浏览器多标签可打开），过期即失效 */
+  function createReportShare(room, reportId){
+    if(!state.identity || state.identity.role !== "teacher") return Promise.reject(new Error("仅教师端可生成只读分享链接"));
+    var r = trim(room) || roomOf();
+    var snap = null, endedAt = "";
+    if(reportId){
+      var hit = (state.data.reportHistory || []).filter(function(x){ return x.id === reportId && x.room === r && x.report; })[0];
+      if(hit){ snap = hit.report; endedAt = hit.ended_at || snap.endedAt || ""; }
+    } else {
+      var rec = state.data.reports && state.data.reports[r];
+      if(rec && rec.report){ snap = rec.report; endedAt = rec.ended_at || snap.endedAt || ""; }
+    }
+    if(!snap) return Promise.reject(new Error("暂无已固化报告可分享，请先结束课堂生成报告"));
+    if(!Array.isArray(state.data.reportShares)) state.data.reportShares = [];
+    var nowMs = Date.now();
+    state.data.reportShares = state.data.reportShares.filter(function(x){ return !(Date.parse(x.expiresAt) < nowMs); });
+    var token = "ms" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+    var expiresAt = new Date(nowMs + 7 * 24 * 3600 * 1000).toISOString();
+    state.data.reportShares.push({
+      token: token, room: r, createdAt: new Date(nowMs).toISOString(), expiresAt: expiresAt,
+      endedAt: endedAt, createdBy: (state.identity && state.identity.nickname) || "",
+      report: JSON.parse(JSON.stringify(snap))
+    });
+    if(state.data.reportShares.length > 50) state.data.reportShares = state.data.reportShares.slice(-50);
+    persist();
+    return Promise.resolve({ok: true, readOnly: true, token: token, expiresAt: expiresAt, room: r});
+  }
+  function fetchSharedReport(token){
+    var tk = trim(token);
+    var hit = (state.data.reportShares || []).filter(function(x){ return x.token === tk; })[0];
+    if(!hit) return Promise.resolve({ok: false, error: "只读分享链接不存在或已过期"});
+    if(Date.parse(hit.expiresAt) < Date.now()) return Promise.resolve({ok: false, error: "只读分享链接已过期"});
+    return Promise.resolve({ok: true, readOnly: true, room: hit.room, createdAt: hit.createdAt, expiresAt: hit.expiresAt, endedAt: hit.endedAt, report: hit.report});
   }
   function poll(task, ms){
     var timer = null, stopped = false;
@@ -602,7 +667,7 @@
   }
 
   function clearAll(){
-    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
+    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], reportShares: [], classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
     state.usedTeacherCodes = [];
     try {
       localStorage.removeItem(DATA_KEY);
@@ -619,6 +684,7 @@
   if(typeof state.data.classActive !== "boolean") state.data.classActive = false;
   if(!state.data.reports) state.data.reports = {};
   if(!Array.isArray(state.data.reportHistory)) state.data.reportHistory = [];
+  if(!Array.isArray(state.data.reportShares)) state.data.reportShares = [];
 
   window.ClassFlowCloud = {
     config: CFG,
@@ -645,6 +711,8 @@
     fetchReport: fetchReport,
     listPastReports: listPastReports,
     fetchPastReport: fetchPastReport,
+    createReportShare: createReportShare,
+    fetchSharedReport: fetchSharedReport,
     endClass: endClass,
     reopenClass: reopenClass,
     sync: sync,

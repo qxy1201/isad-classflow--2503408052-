@@ -37,7 +37,8 @@
     githubToken: "",
     teacherUnlocked: false,
     gatePass: null,
-    live: {stop:null, dmStop:null, qStop:null, lastDm:0, lastQ:0, lastAtt:0, currentQ:0, dmList:[], inFlight:false, checkedIn:false, lastQuestion:null, qMap:{}}
+    live: {stop:null, dmStop:null, qStop:null, lastDm:0, lastQ:0, lastAtt:0, currentQ:0, dmList:[], inFlight:false, checkedIn:false, lastQuestion:null, qMap:{}},
+    reportView: null
   };
 
   function cloud(){ return window.ClassFlowCloud || null; }
@@ -787,6 +788,8 @@
       }
       else if(a === "liveSend") sendLive();
       else if(a === "viewReport") openReportModal();
+      else if(a === "exportReport") exportReportCsv();
+      else if(a === "shareReport") shareCurrentReport();
       else if(a === "pastQuery") loadPastReports();
       else if(a === "pastBack") openPastReports(state.pastRoom, state.pastName, true);
       else if(a === "endClass"){
@@ -1823,6 +1826,263 @@
       return '<div class="cf-rpt-card"><small>' + esc(c[0]) + '</small><b>' + esc(c[1] == null ? "—" : c[1]) + '</b></div>';
     }).join("") + '</div>';
   }
+  /* ---------------- 往期报告趋势对比（班级正确率 vs 我的正确率） ---------------- */
+  function trendSeries(list){
+    return (list || []).slice().reverse().map(function(rp){
+      var s = rp.summary || {};
+      return {
+        id: rp.id, endedAt: rp.endedAt || "",
+        day: (rp.endedAt || rp.generatedAt || "").slice(5, 10) || "—",
+        classAcc: (s.overallAccuracy == null ? null : s.overallAccuracy),
+        mineAcc: (rp.mine && rp.mine.accuracy != null) ? rp.mine.accuracy : null,
+        answered: s.participantsAnswered || 0
+      };
+    });
+  }
+  function trendDeltaText(cur, prev){
+    if(cur == null || prev == null) return "";
+    var d = cur - prev;
+    if(d === 0) return "与上次持平（上次 " + prev + "%）";
+    return "较上次" + (d > 0 ? "提升 " : "下降 ") + Math.abs(d) + " 个百分点（上次 " + prev + "%）";
+  }
+  function trendSvg(series){
+    var n = series.length;
+    if(!n) return "";
+    var hasMine = series.some(function(x){ return x.mineAcc != null; });
+    var W = 560, H = 186, L = 40, R = 18, T = 18, B = 32;
+    var iw = W - L - R, ih = H - T - B;
+    function xOf(i){ return n === 1 ? L + iw / 2 : L + iw * i / (n - 1); }
+    function yOf(v){ return T + ih * (1 - Math.max(0, Math.min(100, v)) / 100); }
+    var out = '<svg class="cf-trend-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="往期正确率趋势图">';
+    [0, 50, 100].forEach(function(g){
+      var y = yOf(g);
+      out += '<line x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '" class="cf-trend-grid"/>';
+      out += '<text x="' + (L - 6) + '" y="' + (y + 3) + '" text-anchor="end" class="cf-trend-axis">' + g + '%</text>';
+    });
+    function poly(vals, cls){
+      var d = "", pen = false;
+      vals.forEach(function(v, i){
+        if(v == null){ pen = false; return; }
+        d += (pen ? " L " : " M ") + xOf(i).toFixed(1) + " " + yOf(v).toFixed(1);
+        pen = true;
+      });
+      return d ? '<path d="' + d + '" class="' + cls + '"/>' : "";
+    }
+    out += poly(series.map(function(x){ return x.classAcc; }), "cf-trend-line class");
+    if(hasMine) out += poly(series.map(function(x){ return x.mineAcc; }), "cf-trend-line mine");
+    series.forEach(function(pt, i){
+      var x = xOf(i);
+      if(pt.classAcc != null){
+        out += '<circle cx="' + x + '" cy="' + yOf(pt.classAcc) + '" r="3.5" class="cf-trend-dot class"/>';
+        out += '<text x="' + x + '" y="' + (yOf(pt.classAcc) - 8) + '" text-anchor="middle" class="cf-trend-val">' + pt.classAcc + '%</text>';
+      }
+      if(pt.mineAcc != null){
+        out += '<circle cx="' + x + '" cy="' + yOf(pt.mineAcc) + '" r="3.5" class="cf-trend-dot mine"/>';
+        out += '<text x="' + x + '" y="' + (yOf(pt.mineAcc) + 15) + '" text-anchor="middle" class="cf-trend-val mine">' + pt.mineAcc + '%</text>';
+      }
+      out += '<text x="' + x + '" y="' + (H - 11) + '" text-anchor="middle" class="cf-trend-axis">' + esc(pt.day) + '</text>';
+    });
+    return out + '</svg>';
+  }
+  function renderTrendBlock(room, list, name){
+    var series = trendSeries(list);
+    if(!series.length) return "";
+    var accs = series.map(function(x){ return x.classAcc; }).filter(function(v){ return v != null; });
+    var latest = series[series.length - 1], prev = series.length > 1 ? series[series.length - 2] : null;
+    var avg = accs.length ? Math.round(accs.reduce(function(a, b){ return a + b; }, 0) / accs.length) : null;
+    var hi = accs.length ? Math.max.apply(null, accs) : null, lo = accs.length ? Math.min.apply(null, accs) : null;
+    var lines = [];
+    lines.push('<div class="cf-trend-summary"><b>最近一次班级正确率 ' + pctText(latest.classAcc) + '</b>' +
+      (prev ? ' · ' + trendDeltaText(latest.classAcc, prev.classAcc) : '') +
+      ' · 共 ' + series.length + ' 次课堂记录 · 平均 ' + pctText(avg) + ' · 最高 ' + pctText(hi) + ' / 最低 ' + pctText(lo) + '</div>');
+    var mineSeries = series.filter(function(x){ return x.mineAcc != null; });
+    if(name && mineSeries.length){
+      var ml = mineSeries[mineSeries.length - 1], mp = mineSeries.length > 1 ? mineSeries[mineSeries.length - 2] : null;
+      lines.push('<div class="cf-trend-summary mine"><b>' + esc(name) + ' 最近一次正确率 ' + pctText(ml.mineAcc) + '</b>' +
+        (mp ? ' · ' + trendDeltaText(ml.mineAcc, mp.mineAcc) : '') + ' · 共 ' + mineSeries.length + ' 次作答记录</div>');
+    } else if(name){
+      lines.push('<div class="cf-trend-summary mine">「' + esc(name) + '」在往期课堂暂无作答记录，仅显示班级趋势。</div>');
+    }
+    var svg = trendSvg(series);
+    return '<div class="cf-trend"><div class="cf-trend-head"><b>往期正确率趋势对比</b>' +
+      '<span class="cf-trend-legend">' + (svg ? '<i class="cf-trend-key class"></i>班级总正确率' +
+        (series.some(function(x){ return x.mineAcc != null; }) ? '<i class="cf-trend-key mine"></i>我的正确率' : '') : '') + '</span></div>' +
+      lines.join("") +
+      (svg || '<div class="cf-empty">暂无趋势数据</div>') +
+      (series.length === 1 ? '<p class="cf-sub">目前只有 1 次课堂记录，再完成一次课堂即可看到两次对比曲线。</p>' : '') +
+      '</div>';
+  }
+  /* ---------------- 报告导出（CSV，Excel 可直接打开）与只读分享 ---------------- */
+  function csvCell(v){
+    var s = String(v == null ? "" : v);
+    if(/^[=+@]/.test(s)) s = "'" + s; /* 防止表格公式注入 */
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  function csvRow(arr){ return arr.map(csvCell).join(","); }
+  function reportCsv(report, kind){
+    var r = report || {}, s = r.summary || {}, lines = [];
+    var roleName = kind === "student" ? "学生个人报告" : "教师详细报告";
+    lines.push(csvRow(["ClassFlow 课堂报告（" + roleName + "）", r.room || "", r.endedAt || r.generatedAt || ""]));
+    lines.push(csvRow(["生成时间", r.generatedAt || "", "结束时间", r.endedAt || ""]));
+    lines.push("");
+    lines.push(csvRow(["班级总览"]));
+    lines.push(csvRow(["指标", "数值"]));
+    [
+      ["总正确率(%)", s.overallAccuracy == null ? "" : s.overallAccuracy],
+      ["题目平均正确率(%)", s.avgQuestionAccuracy == null ? "" : s.avgQuestionAccuracy],
+      ["题目总数", s.totalQuestions || 0], ["客观题数", s.objectiveQuestions || 0], ["主观题数", s.subjectiveQuestions || 0],
+      ["作答人数", s.participantsAnswered || 0], ["已签到", s.attendanceIn || 0], ["已签退", s.attendanceOut || 0],
+      ["弹幕总数", s.totalDanmaku || 0]
+    ].forEach(function(kv){ lines.push(csvRow(kv)); });
+    lines.push("");
+    lines.push(csvRow(["每题统计"]));
+    lines.push(csvRow(["题号", "题型", "题干", "作答人数", "答对", "正确率(%)", "正确答案", "选项分布"]));
+    (r.questions || []).forEach(function(q){
+      var dist = (q.distribution || []).map(function(d){
+        return d.label + " " + d.count + "人" + (d.ratio == null ? "" : "(" + d.ratio + "%)");
+      }).join(" / ");
+      lines.push(csvRow([q.id, reportTypeName(q.type), q.stem, q.answered, q.type === "subjective" ? "" : q.correct,
+        q.accuracy == null ? "" : q.accuracy, q.answerLabel || "", dist]));
+    });
+    lines.push("");
+    if(kind === "student"){
+      var me = r.me || {};
+      lines.push(csvRow(["我的表现"]));
+      lines.push(csvRow(["姓名", me.name || "", "考勤", me.attendance || "", "作答数", me.answered || 0,
+        "客观作答", me.objectiveAnswered || 0, "答对", me.correct || 0, "正确率(%)", me.accuracy == null ? "" : me.accuracy, "弹幕", me.danmaku || 0]));
+      lines.push(csvRow(["题号", "题型", "题干", "我的作答", "是否正确"]));
+      (r.questions || []).forEach(function(q){
+        var my = q.myAnswer;
+        var myText = my ? (my.text || my.choiceLabel || "") : "";
+        var ok = !my ? "未作答" : (q.type === "subjective" ? "主观题" : (my.correct ? "正确" : "错误"));
+        lines.push(csvRow([q.id, reportTypeName(q.type), q.stem, myText, ok]));
+      });
+    } else {
+      var scoreMap = {};
+      ((r.participation && r.participation.students) || []).forEach(function(p){ scoreMap[p.name] = p; });
+      lines.push(csvRow(["学生个人统计与参与画像"]));
+      lines.push(csvRow(["姓名", "学号", "考勤", "作答数", "客观作答", "答对", "正确率(%)", "主观题", "弹幕", "参与度", "画像"]));
+      (r.students || []).forEach(function(st){
+        var pf = scoreMap[st.name] || {};
+        lines.push(csvRow([st.name, st.studentNo || "", st.attendance, st.answered, st.objectiveAnswered, st.correct,
+          st.accuracy == null ? "" : st.accuracy, st.subjective, st.danmaku, pf.score == null ? "" : pf.score, pf.level || ""]));
+      });
+      if(r.participation){
+        var pp = r.participation;
+        lines.push("");
+        lines.push(csvRow(["参与画像汇总", "评分口径：" + (pp.formula || "")]));
+        lines.push(csvRow(["活跃", pp.activeCount, "一般", pp.normalCount, "待关注", pp.quietCount, "沉默(未作答且未发弹幕)", pp.silentCount]));
+        if(pp.silentNames && pp.silentNames.length) lines.push(csvRow(["沉默学生名单", pp.silentNames.join("、")]));
+      }
+    }
+    return "\ufeff" + lines.join("\r\n");
+  }
+  function downloadTextFile(filename, text, mime){
+    try {
+      var blob = new Blob([text], {type: mime || "text/csv;charset=utf-8"});
+      var URLRef = (typeof window !== "undefined" && window.URL) || (typeof URL !== "undefined" ? URL : null);
+      if(!URLRef || typeof URLRef.createObjectURL !== "function"){ toast("当前浏览器不支持直接下载", "warn"); return false; }
+      var url = URLRef.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function(){ try { URLRef.revokeObjectURL(url); } catch(e){} }, 1000);
+      return true;
+    } catch(e){ toast("导出失败：" + ((e && e.message) || e), "warn"); return false; }
+  }
+  function exportReportCsv(){
+    var rv = state.reportView;
+    if(!rv || !rv.report){ toast("暂无可导出的报告", "warn"); return; }
+    var r = rv.report;
+    var day = String(r.endedAt || r.generatedAt || new Date().toISOString()).slice(0, 10);
+    var fn = ("ClassFlow报告_" + (r.room || "课堂") + "_" + (rv.kind === "student" ? "学生版" : "教师版") + "_" + day + ".csv")
+      .replace(/[\\/:*?"<>|]/g, "_");
+    if(downloadTextFile(fn, reportCsv(r, rv.kind))) toast("已导出 " + fn);
+  }
+  function buildShareUrl(token){
+    var base = "";
+    try { base = String(location.href).split("#")[0]; } catch(e){ base = ""; }
+    base = base.replace(/[?&]rshare=[^&]*/g, "").replace(/\?$/, "");
+    return base + (base.indexOf("?") > -1 ? "&" : "?") + "rshare=" + encodeURIComponent(token);
+  }
+  function shareBoxHtml(url, note){
+    return '<div class="cf-share-box"><b>' + esc(note || "只读分享链接") + '</b>' +
+      '<input class="cf-share-input" type="text" readonly value="' + esc(url) + '" onclick="this.select()">' +
+      '<small>持链接者只能只读查看这份报告快照，不能进入课堂页面，也不能修改任何数据；链接 7 天后自动失效，课堂数据重置时也会清空。</small></div>';
+  }
+  function showTeacherReportView(report, shareNote, shareUrl){
+    var rid = state.reportView ? state.reportView.reportId : "";
+    state.reportView = {report: report || {}, kind: "teacher", reportId: rid};
+    var body = (shareUrl ? shareBoxHtml(shareUrl, shareNote) : "") + renderTeacherReport(report || {});
+    var foot = '<button type="button" class="cf-btn" data-cf-modal="exportReport">导出 CSV</button>' +
+      '<button type="button" class="cf-btn" data-cf-modal="shareReport">' + (shareUrl ? "重新生成只读分享" : "生成只读分享") + '</button>' +
+      '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>';
+    openModal("课堂报告 · 教师端（详细）", body, foot);
+  }
+  function shareCurrentReport(){
+    var rv = state.reportView;
+    if(!rv || !rv.report || rv.kind !== "teacher"){ toast("仅教师端详细报告支持只读分享，学生报告可导出 CSV", "warn"); return; }
+    if(!cloud() || typeof cloud().createReportShare !== "function"){ toast("当前模式不支持只读分享", "warn"); return; }
+    cloud().createReportShare(rv.report.room, rv.reportId || "").then(function(d){
+      if(!d || !d.ok || !d.token) throw new Error((d && d.error) || "生成只读分享失败");
+      var url = buildShareUrl(d.token);
+      try {
+        if(typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText){
+          navigator.clipboard.writeText(url).catch(function(){});
+        }
+      } catch(e){}
+      showTeacherReportView(rv.report, "只读分享链接已生成（7 天内有效，持链接者只读查看，不能进入课堂或修改数据）", url);
+      toast("只读分享链接已生成，已尝试复制到剪贴板");
+    }).catch(function(err){ toast((err && err.message) || "生成只读分享失败", "warn"); });
+  }
+  function showSharedReport(d){
+    var rep = d.report || {};
+    if(d.endedAt) rep.endedAt = d.endedAt;
+    state.reportView = {report: rep, kind: "teacher", reportId: "", shared: true};
+    var banner = '<div class="cf-share-banner"><b>只读分享</b> · 课堂 ' + esc(rep.room || d.room || "") +
+      ' · 生成于 ' + esc(fmtTime(d.createdAt)) + ' · 有效期至 ' + esc(fmtTime(d.expiresAt)) +
+      (d.endedAt ? ' · 课堂结束于 ' + esc(fmtTime(d.endedAt)) : '') +
+      '<br>这是冻结的只读快照：不能进入课堂页面，也不能修改任何数据。</div>';
+    openModal("课堂报告 · 只读分享", banner + renderTeacherReport(rep),
+      '<button type="button" class="cf-btn" data-cf-modal="exportReport">导出 CSV</button>' +
+      '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+  }
+  function openSharedFromUrl(){
+    var m = /[?&]rshare=([^&]+)/.exec((typeof location !== "undefined" && location.search) || "");
+    if(!m) return;
+    var token = decodeURIComponent(m[1]);
+    if(!cloud() || typeof cloud().fetchSharedReport !== "function") return;
+    cloud().fetchSharedReport(token).then(function(d){
+      if(!d || !d.ok || !d.report) throw new Error((d && d.error) || "只读分享链接不存在或已过期");
+      showSharedReport(d);
+    }).catch(function(err){ toast((err && err.message) || "只读分享链接不存在或已过期", "warn"); });
+  }
+  /* ---------------- 课堂参与画像（教师端报告内，按四维评分标注沉默学生） ---------------- */
+  function renderParticipation(r){
+    var p = r && r.participation;
+    if(!p) return "";
+    var html = '<h4 class="cf-h4">课堂参与画像（教师可见）</h4>' +
+      '<p class="cf-sub">参与度口径：' + esc(p.formula || "") + '；画像分档：活跃 ≥60 / 一般 30–59 / 待关注 &lt;30。</p>' +
+      '<div class="cf-rpt-cards">' +
+        [["活跃", p.activeCount, "ok"], ["一般", p.normalCount, ""], ["待关注", p.quietCount, "warn"], ["沉默（未作答且未发弹幕）", p.silentCount, "danger"]].map(function(c){
+          return '<div class="cf-rpt-card cf-prof-card ' + c[2] + '"><small>' + esc(c[0]) + '</small><b>' + esc(c[1] == null ? 0 : c[1]) + '</b></div>';
+        }).join("") + '</div>';
+    if(p.silentCount){
+      html += '<div class="cf-silent-box"><b>沉默学生（' + p.silentCount + ' 人，建议点名提问或单独跟进）</b><div class="cf-silent-list">' +
+        (p.silentNames || []).map(function(n){ return '<span class="cf-chip">' + esc(n) + '</span>'; }).join("") + '</div></div>';
+    } else {
+      html += '<p class="cf-sub">本节课没有「既未作答也未发弹幕」的学生。</p>';
+    }
+    if(p.top && p.top.length){
+      html += '<div class="cf-rpt-table-wrap"><table class="cf-rpt-table"><thead><tr><th>参与排名</th><th>姓名</th><th>参与度</th><th>画像</th><th>考勤</th><th>作答</th><th>正确率</th><th>弹幕</th></tr></thead><tbody>' +
+        p.top.map(function(x, i){
+          return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(x.name) + '</b></td><td><b>' + x.score + '</b></td>' +
+            '<td><span class="cf-lv ' + (x.level === "活跃" ? "active" : x.level === "一般" ? "normal" : "quiet") + '">' + esc(x.level) + '</span></td>' +
+            '<td>' + esc(x.attendance || "") + '</td><td>' + x.answered + '</td><td>' + pctText(x.accuracy) + '</td><td>' + x.danmaku + '</td></tr>';
+        }).join("") + '</tbody></table></div>';
+    }
+    return html;
+  }
   function renderTeacherReport(r){
     var html = '<div class="cf-rpt-meta">课堂 <b>' + esc(r.room || "") + '</b> · 生成时间 ' + esc(fmtTime(r.generatedAt)) +
       (r.endedAt ? ' · 结束时间 ' + esc(fmtTime(r.endedAt)) : ' · <span class="cf-rpt-live">课堂进行中（实时统计）</span>') + '</div>';
@@ -1844,14 +2104,20 @@
         }).join("") + '</tbody></table></div>';
     }
     html += '<h4 class="cf-h4">学生个人统计</h4>';
+    var scoreOf = {};
+    ((r.participation && r.participation.students) || []).forEach(function(p){ scoreOf[p.name] = p; });
     html += (r.students && r.students.length)
-      ? '<div class="cf-rpt-table-wrap"><table class="cf-rpt-table"><thead><tr><th>姓名</th><th>学号</th><th>考勤</th><th>作答数</th><th>客观作答</th><th>答对</th><th>正确率</th><th>主观题</th><th>弹幕</th></tr></thead><tbody>' +
+      ? '<div class="cf-rpt-table-wrap"><table class="cf-rpt-table"><thead><tr><th>姓名</th><th>学号</th><th>考勤</th><th>作答数</th><th>客观作答</th><th>答对</th><th>正确率</th><th>主观题</th><th>弹幕</th><th>参与度</th><th>画像</th></tr></thead><tbody>' +
         r.students.map(function(st){
+          var pf = scoreOf[st.name];
           return '<tr><td><b>' + esc(st.name) + '</b></td><td>' + esc(st.studentNo || "—") + '</td><td>' + esc(st.attendance) + '</td>' +
             '<td>' + st.answered + '</td><td>' + st.objectiveAnswered + '</td><td>' + st.correct + '</td><td><b>' + pctText(st.accuracy) + '</b></td>' +
-            '<td>' + st.subjective + '</td><td>' + st.danmaku + '</td></tr>';
+            '<td>' + st.subjective + '</td><td>' + st.danmaku + '</td>' +
+            '<td>' + (pf ? '<b>' + pf.score + '</b>' : "—") + '</td>' +
+            '<td>' + (pf ? '<span class="cf-lv ' + (pf.level === "活跃" ? "active" : pf.level === "一般" ? "normal" : "quiet") + '">' + esc(pf.level) + '</span>' : "—") + '</td></tr>';
         }).join("") + '</tbody></table></div>'
       : '<div class="cf-empty">暂无学生数据</div>';
+    html += renderParticipation(r);
     html += '<h4 class="cf-h4">弹幕统计</h4><p class="cf-sub">共 ' + ((r.danmaku && r.danmaku.total) || 0) + ' 条弹幕，' +
       ((r.danmaku && r.danmaku.participants) || 0) + ' 人参与，当前可见 ' + ((r.danmaku && r.danmaku.visible) || 0) + ' 条。</p>';
     return html;
@@ -1935,12 +2201,16 @@
           return;
         }
         var sr = d.report; if(d.endedAt) sr.endedAt = d.endedAt;
-        openModal("课堂报告 · 学生端", renderStudentReport(sr), '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+        state.reportView = {report: sr, kind: "student", reportId: ""};
+        openModal("课堂报告 · 学生端", renderStudentReport(sr),
+          '<button type="button" class="cf-btn" data-cf-modal="exportReport">导出我的报告 CSV</button>' +
+          '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
         return;
       }
       if(!d || !d.report){ toast("暂无报告数据", "warn"); return; }
       var tr = d.report; if(d.endedAt) tr.endedAt = d.endedAt;
-      openModal("课堂报告 · 教师端（详细）", renderTeacherReport(tr), '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+      state.reportView = {report: tr, kind: "teacher", reportId: ""};
+      showTeacherReportView(tr);
     }).catch(function(err){ toast((err && err.message) || "读取报告失败", "warn"); });
   }
   /* ---------------- 往期课堂报告（非开课时间学生可回看，但不能进入上课页面） ---------------- */
@@ -1957,16 +2227,17 @@
     var id = liveIdentity();
     return (id && id.nickname) || "";
   }
-  function renderPastReportList(room, reports){
+  function renderPastReportList(room, reports, name){
     if(!reports || !reports.length){
       return '<div class="cf-empty">课堂 ' + esc(room) + ' 暂无往期课堂报告。教师结束课堂后，本节报告会归档到这里供回看。</div>';
     }
-    return '<div class="cf-past-list">' + reports.map(function(rp){
+    return renderTrendBlock(room, reports, name) + '<div class="cf-past-list">' + reports.map(function(rp){
       var s = rp.summary || {};
       return '<div class="cf-past-item">' +
         '<div class="cf-past-main"><b>课堂 ' + esc(rp.room || room) + '</b>' +
         '<span class="cf-past-time">结束时间 ' + esc(fmtTime(rp.endedAt)) + '</span>' +
         '<small>题目 ' + (s.totalQuestions || 0) + ' 道 · 作答 ' + (s.participantsAnswered || 0) + ' 人 · 总正确率 ' + pctText(s.overallAccuracy) +
+        (rp.mine && rp.mine.accuracy != null ? ' · 我的正确率 ' + pctText(rp.mine.accuracy) : '') +
         ' · 签到 ' + (s.attendanceIn || 0) + ' 人 · 弹幕 ' + (s.totalDanmaku || 0) + ' 条</small></div>' +
         '<button type="button" class="cf-btn ghost" data-cf-modal="pastView" data-rpt-id="' + esc(rp.id) + '">查看报告</button>' +
       '</div>';
@@ -1984,9 +2255,9 @@
       return;
     }
     if(listBox) listBox.innerHTML = '<div class="cf-empty">正在读取往期课堂报告…</div>';
-    cloud().listPastReports(room).then(function(list){
+    cloud().listPastReports(room, name).then(function(list){
       var box = byId("cfPastList");
-      if(box) box.innerHTML = renderPastReportList(room, list || []);
+      if(box) box.innerHTML = renderPastReportList(room, list || [], name);
     }).catch(function(err){
       var box = byId("cfPastList");
       if(box) box.innerHTML = '<div class="cf-empty">' + esc((err && err.message) || "读取往期报告失败") + '</div>';
@@ -2002,7 +2273,7 @@
     state.pastRoom = room;
     state.pastName = name;
     var body =
-      '<p class="cf-sub">非开课时间也可以回看<b>已结束课堂</b>的报告：列表只显示班级汇总，打开后仅显示班级正确率与<b>本人</b>作答，不显示其他同学姓名与答卷。往期报告回看不等同于进入课堂，上课仍需教师在课堂时间内开放。</p>' +
+      '<p class="cf-sub">非开课时间也可以回看<b>已结束课堂</b>的报告：上方折线对比<b>班级正确率趋势</b>（填写姓名后叠加「我的正确率」趋势）；列表只显示班级汇总，打开后仅显示班级正确率与<b>本人</b>作答，不显示其他同学姓名与答卷。往期报告回看不等同于进入课堂，上课仍需教师在课堂时间内开放。</p>' +
       '<div class="cf-past-query">' +
         '<label class="cf-field"><span>课堂号</span><input id="cfPastRoom" type="text" maxlength="24" value="' + esc(room) + '" placeholder="ISAD-2026"></label>' +
         '<label class="cf-field"><span>姓名 / 昵称（用于匹配本人作答）</span><input id="cfPastName" type="text" maxlength="40" value="' + esc(name) + '" placeholder="留空则只看班级汇总"></label>' +
@@ -2021,9 +2292,11 @@
       if(!d || d.ok === false || !d.report){ toast((d && d.error) || "往期报告不存在或已过期", "warn"); return; }
       var sr = d.report;
       if(d.endedAt) sr.endedAt = d.endedAt;
+      state.reportView = {report: sr, kind: "student", reportId: rptId};
       var top = name ? '' : '<p class="cf-sub">未填写姓名：以下仅显示班级汇总，「我的作答」为未匹配状态；返回后填写姓名再查看即可匹配本人作答。</p>';
       openModal("往期课堂报告 · 学生回看", top + renderStudentReport(sr) +
         '<p class="cf-sub">仅本人作答投影，不含其他同学姓名；完整明细仅教师在教师端可查看。</p>',
+        '<button type="button" class="cf-btn" data-cf-modal="exportReport">导出我的报告 CSV</button>' +
         '<button type="button" class="cf-btn ghost" data-cf-modal="pastBack">返回报告列表</button>' +
         '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
     }).catch(function(err){ toast((err && err.message) || "读取往期报告失败", "warn"); });
@@ -2436,6 +2709,7 @@
     if(local) state.roster = local;
     else loadFromRepo(true).catch(function(){});
     initDock();
+    openSharedFromUrl();
     if(cloud() && cloud().getIdentity()){
       cloud().ready().then(startLiveSync).catch(function(){});
     }
@@ -2457,6 +2731,10 @@
     openRoster: openRoster,
     enterAs: enterAs,
     openReportModal: openReportModal,
-    openPastReports: openPastReports
+    openPastReports: openPastReports,
+    reportCsv: reportCsv,
+    renderTeacherReport: renderTeacherReport,
+    renderStudentReport: renderStudentReport,
+    buildShareUrl: buildShareUrl
   };
 })();

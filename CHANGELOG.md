@@ -5,6 +5,37 @@
 
 ---
 
+## [1.13.0-w16] - 2026-12-25 — 创新点：往期报告趋势对比 + 报告导出/只读分享 + 课堂参与画像
+
+用户要求：「往期报告趋势对比、报告一键导出 / 只读分享、课堂参与画像做一下。」
+
+### 改动文件
+
+| 文件 | 改动类型 | 改动原因 |
+| --- | --- | --- |
+| `server/lan-server.js` | 修改 | ① 参与画像：`buildParticipation(questions, students)` 计算四维评分（考勤 25：已签到 15/已签退 25 + 作答 30：作答题目占比 + 正确率 25：客观题正确率 + 互动 20：弹幕最多 4 条计满），分档「活跃≥60 / 一般 30–59 / 待关注<30」，按分降序输出 `top5` 与全员、统计沉默学生（未作答且未发弹幕）名单，挂在 `buildReport()` 的 `participation`（仅教师详细报告返回，`studentReport()` 投影不含）；② 趋势对比：`reportBrief(entry, name)` 带姓名时追加 `mine`（本人作答数/正确率/弹幕/考勤摘要），仍不含他人姓名；`GET /api/reports` 列表读取 `name` 参数；③ 只读分享：`emptyDb()` 增 `reportShares: []`，`pruneReportShares()` 清理过期，`POST /api/report/share`（须教师令牌，可指定 `reportId` 归档报告或当前已固化报告）冻结深拷贝快照生成随机令牌与 7 天有效期，`GET /api/report/shared?token=` 任何持链接者只读查看（无需登录、不含任何写入口）。 |
+| `05-实施成果/demo/mock-cloud.js` | 修改 | 单机模式同口径：`buildMockParticipation()` 与 `buildReport` 挂 `participation`；`listPastReports(room, name)` 带姓名附 `mine`；`reportShares` 状态与 `createReportShare(room, reportId)`（仅教师、冻结快照、7 天过期、最多 50 份）、`fetchSharedReport(token)`；`clearAll()` 重置含 `reportShares`。 |
+| `05-实施成果/demo/lan-cloud.js` | 修改 | `listPastReports(room, name)` 透传姓名；新增并导出 `createReportShare(room, reportId)`（`POST /api/report/share`，附教师令牌）与 `fetchSharedReport(token)`（`GET /api/report/shared?token=`）。 |
+| `05-实施成果/classflow.js` | 修改 | ① 趋势对比：`trendSeries/trendSvg/trendDeltaText/renderTrendBlock` 在往期报告弹窗顶部绘制「班级总正确率 vs 我的正确率」折线图（纯 SVG，无外部库），并给出最近一次/平均/最高最低与「较上次提升/下降 N 个百分点」摘要；`loadPastReports` 传姓名、`renderPastReportList` 渲染趋势块；② 导出：`csvCell` 防公式注入（`=+@` 前缀加单引号）、`reportCsv(report, kind)` 生成带 UTF-8 BOM 的 CSV（教师版含总览/每题统计/学生个人统计与参与画像；学生版含总览/每题统计/我的表现），`downloadTextFile/exportReportCsv` 触发下载；③ 只读分享：`buildShareUrl(token)` 生成 `?rshare=` 链接、`shareBoxHtml/showTeacherReportView` 展示可复制链接、`shareCurrentReport` 调用云端生成快照、`showSharedReport/openSharedFromUrl` 打开只读分享页（顶部标明「只读快照，不能进入课堂也不能修改数据」）；教师报告与分享弹窗含「导出 CSV / 生成只读分享」，学生报告与往期回看含「导出我的报告 CSV」；④ 参与画像：`renderParticipation(r)` 在教师详细报告展示四维分档卡片、沉默学生名单与参与排名表，学生个人统计表追加「参与度 / 画像」两列；⑤ `dispatch` 增 `exportReport / shareReport`，导出 `reportCsv/renderTeacherReport/renderStudentReport/buildShareUrl`。 |
+| `index.html` | 修改 | 「上课三步」③补充课后回看趋势、导出 CSV 与只读分享说明。 |
+| `05-实施成果/demo/classflow-demo.css` | 修改 | 新增 `.cf-trend*`（折线图/图例/摘要）、`.cf-share-box/.cf-share-input/.cf-share-banner`、`.cf-prof-card`、`.cf-silent-box/.cf-silent-list`、`.cf-lv(.active/.normal/.quiet)` 样式，全部沿用主题变量。 |
+| `05-实施成果/demo/verify-demo.js` | 修改 | 断言 122→140：接口齐备、前端函数与样式、服务端接口/画像函数；单机运行断言往期趋势按姓名附本人正确率且不泄露他人、无记录姓名返回空摘要、报告参与画像四维评分与分档排序、学生投影不含参与画像、仅教师可生成只读分享、持链接可读冻结快照、无效链接报错、生成分享后学生仍不能进入、重置后分享失效。 |
+| `05-实施成果/demo/verify-lan.js` | 修改 | 断言 179→192：教师详细报告参与画像（总人数/分档相加/降序/字段范围）、学生投影与往期投影均不含 `participation`、往期列表按姓名附 `mine` 且不泄露他人、查无此人 `mine=null`、无令牌不能分享 403、教师生成只读分享 200（带有效期）、持链接无需登录可读冻结报告含参与画像、无效令牌 404、分享令牌不能用于教师写操作 403、`/api/reset` 后分享失效；`lan-cloud.js` 接口齐备。 |
+| `04-详细设计.md` / `06-测试报告.md` / `07-部署交付.md` / `08-AI交互过程证明.md` / `server/README.md` | 修改 | 同步 §4.6 创新点设计落点、REG-07/08 断言数字（140/140、192/192）、交付版本与说明、D8 I-34 与 §5.22、服务端接口与使用步骤。 |
+
+### 关键实现说明
+
+- **趋势对比**：不改归档结构，只在摘要列表里按姓名追加本人 `mine`（仍不含他人姓名与答卷），前端以两段折线（班级/个人）呈现多次课堂变化；不填姓名只看班级趋势。
+- **导出**：前端生成 CSV 并触发浏览器下载（含 BOM 便于 Excel 打开），对 `= + @` 开头单元格前置单引号防公式注入；学生导出的 CSV 仅含班级汇总与本人作答投影。
+- **只读分享**：教师端生成的是冻结深拷贝快照 + 随机令牌，存 `db.reportShares`，7 天过期、上限 50 份；`/api/report/shared` 不需要任何身份、只返回只读报告，所有写接口仍校验教师令牌与课堂状态，分享令牌无法用于设码等写操作；重置数据即失效。
+- **参与画像**：口径公式与分档明确写在报告里，仅教师详细报告/教师分享快照包含，学生投影与导出均不含他人画像。
+
+### 验证
+
+- `npm test` → 7/7 组通过（12 个 JS 语法、12/12、15/15、140/140、192/192、数据入仓校验、9 个交付文件红线检查），证据见 `05-实施成果/tests/evidence/all-tests-output.txt`。
+
+---
+
 ## [1.12.0-w16] - 2026-12-25 — 非开课时间学生可回看往期课堂报告（独立回看入口，仍不能进入上课页面）
 
 用户要求：「非开课时间学生可以查看往期课堂报告，但不能进入上课页面。」

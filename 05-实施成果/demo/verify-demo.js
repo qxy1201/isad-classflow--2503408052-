@@ -74,7 +74,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   "ready","getIdentity","setIdentity","clearIdentity","checkTeacherCode",
   "sendDanmaku","fetchDanmaku","hideDanmaku","publishQuestion","fetchQuestions",
   "withdrawQuestion","submitAnswer","fetchAnswers","poll","clearAll",
-  "fetchReport","listPastReports","fetchPastReport","endClass","reopenClass"
+  "fetchReport","listPastReports","fetchPastReport","createReportShare","fetchSharedReport","endClass","reopenClass"
 ].forEach(function(m){ ok("接口齐备: " + m, typeof C[m] === "function"); });
 
 (async function(){
@@ -219,6 +219,10 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("往期报告回看与进入课堂页面相互独立（不调用 enterAs/enterRoom）", core.indexOf("function openPastReports(") > -1 && core.indexOf("function loadPastReports(") > -1 && core.indexOf("function viewPastReport(") > -1 && core.indexOf("function renderPastReportList(") > -1 && core.indexOf("openPastReports: openPastReports") > -1 && core.indexOf("listPastReports") > -1 && core.indexOf("fetchPastReport") > -1);
   ok("往期报告样式齐备", css.indexOf(".cf-past-list") > -1 && css.indexOf(".cf-past-item") > -1 && css.indexOf(".past-report-link") > -1);
   ok("服务端提供往期报告归档与查询接口", serverSrc.indexOf("reportHistory") > -1 && serverSrc.indexOf('p === "/api/reports" && req.method === "GET"') > -1 && serverSrc.indexOf("function archiveReport(") > -1 && serverSrc.indexOf("function reportBrief(") > -1);
+  ok("往期趋势对比 / 报告导出与只读分享 / 课堂参与画像前端齐备", core.indexOf("function trendSvg(") > -1 && core.indexOf("function renderTrendBlock(") > -1 && core.indexOf("function reportCsv(") > -1 && core.indexOf("function exportReportCsv(") > -1 && core.indexOf("function shareCurrentReport(") > -1 && core.indexOf("function openSharedFromUrl(") > -1 && core.indexOf("function renderParticipation(") > -1 && core.indexOf("function buildShareUrl(") > -1);
+  ok("三类创新样式齐备", css.indexOf(".cf-trend-svg") > -1 && css.indexOf(".cf-trend-line.mine") > -1 && css.indexOf(".cf-share-box") > -1 && css.indexOf(".cf-share-banner") > -1 && css.indexOf(".cf-lv.active") > -1 && css.indexOf(".cf-silent-box") > -1);
+  ok("服务端提供参与画像、只读分享与按姓名趋势接口", serverSrc.indexOf("function buildParticipation(") > -1 && serverSrc.indexOf('p === "/api/report/share" && req.method === "POST"') > -1 && serverSrc.indexOf('p === "/api/report/shared" && req.method === "GET"') > -1 && serverSrc.indexOf("brief.mine =") > -1 && mockSrc.indexOf("function buildMockParticipation(") > -1);
+  ok("CSV 导出具备公式注入与 UTF-8 BOM 处理", core.indexOf("if(/^[=+@]/.test(s)) s = \"'\" + s") > -1 && core.indexOf("return \"\\ufeff\" + lines.join") > -1 && core.indexOf("replace(/\"/g, '\"\"')") > -1);
 
   await C2.setIdentity("student", "ISAD-2026", "签到同学");
   const dev = C2.getDeviceId();
@@ -287,6 +291,41 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   const pastBlank = await C.fetchPastReport(pastList[0].id, "", "ISAD-2026");
   ok("单机模式往期报告不填姓名仅返回班级汇总", pastBlank.ok === true && pastBlank.report.me.answered === 0 && pastBlank.report.summary.overallAccuracy === 50);
   ok("单机模式往期报告不存在时返回错误", (await C.fetchPastReport("no-such-report", "演示同学", "ISAD-2026")).ok === false);
+  /* 创新点一：往期报告趋势对比（按姓名附本人正确率摘要，仍不泄露他人） */
+  {
+    const pastNamed = await C.listPastReports("ISAD-2026", "演示同学");
+    ok("单机模式往期列表按姓名附本人正确率用于趋势对比", pastNamed.length === 1 && pastNamed[0].mine && pastNamed[0].mine.accuracy === 100 && pastNamed[0].mine.answered >= 1 && typeof pastNamed[0].mine.attendance === "string");
+    ok("单机模式往期趋势摘要不泄露他人姓名", JSON.stringify(pastNamed).indexOf("答错同学") === -1);
+    const pastUnknown = await C.listPastReports("ISAD-2026", "查无此人");
+    ok("单机模式往期趋势对无记录姓名返回空本人摘要", pastUnknown.length === 1 && pastUnknown[0].mine === null);
+  }
+  /* 创新点二：课堂参与画像（仅教师详细报告，学生投影不含） */
+  {
+    const tp = ended.report.participation;
+    ok("单机模式报告含课堂参与画像（四维评分与分档）", tp && tp.total === 2 && tp.formula.indexOf("考勤25") > -1 && tp.students.length === 2 &&
+      tp.activeCount + tp.normalCount + tp.quietCount === 2 && tp.silentCount === 0 &&
+      tp.students.every(function(x){ return typeof x.score === "number" && x.score >= 0 && x.score <= 100 && ["活跃","一般","待关注"].indexOf(x.level) > -1; }));
+    ok("单机模式参与画像按分数排序并含活跃学生", tp.students[0].score >= tp.students[1].score && tp.activeCount >= 1 && tp.silentNames.length === 0);
+    ok("单机模式学生投影不含参与画像（仅教师可见）", pastOne.report.participation === undefined && rr.report.participation === undefined);
+  }
+  /* 创新点三：只读分享快照与仅教师可生成 */
+  let demoShare = null;
+  {
+    C.setIdentity("student", "ISAD-2026", "演示同学");
+    let shareErr = "";
+    try { await C.createReportShare("ISAD-2026"); } catch(e){ shareErr = e.message; }
+    ok("单机模式仅教师可生成只读分享链接", /仅教师/.test(shareErr));
+    C.setIdentity("teacher", "ISAD-2026", "演示教师");
+    const share = await C.createReportShare("ISAD-2026");
+    demoShare = share;
+    ok("单机模式教师生成只读报告分享快照（含有效期）", share.ok === true && share.readOnly === true && typeof share.token === "string" && !!share.expiresAt && share.room === "ISAD-2026");
+    const shared = await C.fetchSharedReport(share.token);
+    ok("单机模式持只读分享链接可查看冻结报告与参与画像", shared.ok === true && shared.readOnly === true && shared.report && shared.report.room === "ISAD-2026" && shared.report.students.length === 2 && !!shared.report.participation);
+    ok("单机模式无效只读分享链接返回错误", (await C.fetchSharedReport("no-such-share")).ok === false);
+    /* 只读分享后学生仍不能进入课堂页面 */
+    const afterShare = await C.enterRoom("student", "ISAD-2026", "看完分享再进");
+    ok("单机模式生成只读分享后非课堂期间学生仍无法进入", afterShare.ok === false && /不在课堂时间/.test(afterShare.error));
+  }
   {
     const stillClosed = await C.enterRoom("student", "ISAD-2026", "看完报告再进");
     ok("单机模式查看往期报告后学生仍不能进入课堂页面", stillClosed.ok === false && /不在课堂时间/.test(stillClosed.error));
@@ -324,6 +363,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   await C.saveAttendanceWindow({clear: true});
   await C.clearAll();
   ok("单机模式重置后往期报告清空", (await C.listPastReports("ISAD-2026")).length === 0);
+  ok("单机模式重置后只读分享链接失效", demoShare && (await C.fetchSharedReport(demoShare.token)).ok === false);
 
   console.log("\n演示页自检结果：" + pass + " 通过 / " + fail + " 失败");
   process.exit(fail ? 1 : 0);

@@ -262,15 +262,26 @@
     }
     return api(p, "GET");
   }
-  /* 往期课堂报告：非开课时间学生可回看（列表仅摘要；单份按姓名取本人投影，不含他人姓名） */
-  function listPastReports(room){
-    return api("/api/reports?room=" + encodeURIComponent(room || roomOf()), "GET")
+  /* 往期课堂报告：非开课时间学生可回看（列表仅摘要；带姓名附本人正确率摘要用于趋势对比；单份按姓名取本人投影，不含他人姓名） */
+  function listPastReports(room, name){
+    return api("/api/reports?room=" + encodeURIComponent(room || roomOf()) +
+      (name ? "&name=" + encodeURIComponent(name) : ""), "GET")
       .then(function(d){ return (d && d.reports) || []; })
       .catch(function(){ return []; });
   }
   function fetchPastReport(id, name, room){
     return api("/api/reports?room=" + encodeURIComponent(room || roomOf()) +
       "&id=" + encodeURIComponent(id || "") + "&name=" + encodeURIComponent(name || ""), "GET");
+  }
+  /* 只读报告分享：教师生成只读快照链接（需教师令牌），任何持链接者只读查看；写接口仍照常校验 */
+  function createReportShare(room, reportId){
+    return api("/api/report/share", "POST", {
+      room: room || roomOf(), reportId: reportId || "", token: getTeacherToken(),
+      by: (state.identity && state.identity.nickname) || ""
+    });
+  }
+  function fetchSharedReport(token){
+    return api("/api/report/shared?token=" + encodeURIComponent(token || ""), "GET");
   }
   function endClass(room){
     return post("/api/report/end", {room: room || roomOf(), token: getTeacherToken(), by: (state.identity && state.identity.nickname) || ""});
@@ -342,6 +353,8 @@
     fetchReport: fetchReport,
     listPastReports: listPastReports,
     fetchPastReport: fetchPastReport,
+    createReportShare: createReportShare,
+    fetchSharedReport: fetchSharedReport,
     endClass: endClass,
     reopenClass: reopenClass,
     sync: sync,
