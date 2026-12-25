@@ -13,6 +13,7 @@
 
 | 文件 | 改动类型 | 改动原因 |
 | --- | --- | --- |
+| `README.md` | 新增 | 仓库根说明文档（GitHub 首页展示）：醒目给出在线体验地址与教师/学生使用步骤、本地复核命令、主要特点与仓库结构、课程文档索引 |
 | `server/lan-server.js` | 修改 | ① `emptyDb()` 增 `room`（当前开课课堂号），`activeRoom()/noteTeacherRoom()` 在教师凭有效令牌 `/api/enter` 或教师端 `/api/sync` 时记录、`/api/hello` 返回；② 新增 `normName/rosterNameSet/studentGate(room,name,label)`：教师开课中 → 课堂号必须等于 `activeRoom()`（否则 403 `code:"room"`「课堂号「X」当前没有老师开课」，不泄露正确课堂号）→ 姓名必须在 `db.roster` 名单内（未导入 `noRoster`、不在名单 `notInRoster`）；③ `/api/enter`、`/api/danmaku`、`/api/answers`、`/api/attendance/in|out` 学生端统一走 `studentGate`，`/api/sync` 学生端不过门槛则返回 `classActive:false + code + error` 不下发数据；④ `/api/code` 的 `canSetFreely` 改用 `classOpen(activeRoom())`。 |
 | `05-实施成果/demo/mock-cloud.js` | 修改 | 同口径：`state.data.room` 记录教师进入课堂时所选课堂号（`enterRoom` 教师分支写入），`activeRoom()/studentGate()` 与 `lan-server.js` 一致；`enterRoom`、`sync`、`sendDanmaku`、`submitAnswer`、`checkIn`、`checkOut` 全部走门槛；`clearAll` 重置 `room`。 |
 | `05-实施成果/demo/lan-cloud.js` | 修改 | `enterRoom` 教师分支把 `token` 一并 POST，服务端据此把所选课堂号记为当前开课课堂号。 |
