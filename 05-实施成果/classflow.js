@@ -9,7 +9,7 @@
   var STORE_KEY  = "isad_classflow_roster_v1";
   var ROSTER_URL = "../%E9%80%89%E8%AF%BE%E5%90%8D%E5%8D%95.json";
   var REPO_FILE = "选课名单.json";
-  var XLSX_LIB = "../vendor/xlsx.full.min.js";
+  var XLSX_MAX_BYTES = 8 * 1024 * 1024; /* .xlsx 读取上限，防止误选超大文件 */
   var DB_NAME = "isad-classflow";
   var GH_API = "https://api.github.com/repos/DSDH-Python/ISAD";
   var GH_BRANCH = "main";
@@ -41,6 +41,10 @@
   };
 
   function cloud(){ return window.ClassFlowCloud || null; }
+  function isSharedMode(){
+    var c = cloud();
+    return !!(c && c.config && c.config.mode && c.config.mode !== "local-mock");
+  }
 
   /* ---------------- 通用工具 ---------------- */
   function esc(v){
@@ -314,6 +318,7 @@
   function updateRepoState(){
     var el = byId("cfRepoState");
     if(!el) return;
+    if(isSharedMode()){ el.textContent = "在线课堂模式：导入后名单会自动同步到课堂服务，全班学生可见；不需要选择本地目录或填写 GitHub 令牌。"; return; }
     if(!window.showDirectoryPicker){ el.textContent = "本地目录：当前浏览器不支持直接写入，可使用下载方式。"; return; }
     getRepoHandle().then(function(h){
       if(!h){ el.textContent = "本地目录：尚未绑定，点「写入本地目录」时选择 ISAD 仓库根目录。"; return; }
@@ -353,17 +358,139 @@
       toast("直接写入失败，已改为下载 JSON", "warn");
     });
   }
-  function loadXlsxLib(){
-    if(window.XLSX) return Promise.resolve(window.XLSX);
-    if(state.xlsxPromise) return state.xlsxPromise;
-    state.xlsxPromise = new Promise(function(resolve, reject){
-      var s = document.createElement("script");
-      s.src = XLSX_LIB;
-      s.onload = function(){ window.XLSX ? resolve(window.XLSX) : reject(new Error("解析库未就绪")); };
-      s.onerror = function(){ state.xlsxPromise = null; reject(new Error("解析库加载失败")); };
-      document.head.appendChild(s);
+  /* ---------------- 内置 .xlsx 读取（零外部依赖：ZIP 目录 + XML 文本） ---------------- */
+  function xmlUnesc(str){
+    return String(str || "")
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+      .replace(/&amp;/g, "&")
+      .replace(/&#x([0-9a-fA-F]+);/g, function(_, h){ return String.fromCharCode(parseInt(h, 16)); })
+      .replace(/&#(\d+);/g, function(_, d){ return String.fromCharCode(parseInt(d, 10)); });
+  }
+  function csvEscapeCell(v){
+    var t = String(v == null ? "" : v);
+    return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+  }
+  function colIndexOf(letters){
+    var n = 0;
+    String(letters || "A").toUpperCase().split("").forEach(function(ch){
+      n = n * 26 + (ch.charCodeAt(0) - 64);
     });
-    return state.xlsxPromise;
+    return Math.max(0, n - 1);
+  }
+  function decodeUtf8(u8){
+    if(typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(u8);
+    var s = "";
+    for(var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+    return decodeURIComponent(escape(s));
+  }
+  function inflateRawBytes(u8){
+    if(typeof DecompressionStream === "undefined" || typeof Blob === "undefined" || typeof Response === "undefined"){
+      return Promise.reject(new Error("当前浏览器不支持内置解压，请用新版 Chrome/Edge，或将 Excel 另存为 CSV 后上传"));
+    }
+    try {
+      var stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      return new Response(stream).arrayBuffer().then(function(ab){ return new Uint8Array(ab); });
+    } catch(e){
+      return Promise.reject(new Error("解压失败：" + e.message));
+    }
+  }
+  function readZipEntries(buffer){
+    var u8 = new Uint8Array(buffer);
+    if(u8.length < 22) throw new Error("文件为空或不是有效的 .xlsx");
+    var dv = new DataView(buffer);
+    var eocd = -1, min = Math.max(0, u8.length - 65557);
+    for(var i = u8.length - 22; i >= min; i--){
+      if(dv.getUint32(i, true) === 0x06054b50){ eocd = i; break; }
+    }
+    if(eocd < 0) throw new Error("不是有效的 .xlsx（缺少 ZIP 目录），旧版 .xls 请在 Excel 中另存为 .xlsx 或 CSV");
+    var total = dv.getUint16(eocd + 10, true);
+    var off = dv.getUint32(eocd + 16, true);
+    var entries = {};
+    for(var n = 0; n < total; n++){
+      if(off + 46 > u8.length || dv.getUint32(off, true) !== 0x02014b50) break;
+      var method = dv.getUint16(off + 10, true);
+      var csize = dv.getUint32(off + 20, true);
+      var nlen = dv.getUint16(off + 28, true);
+      var elen = dv.getUint16(off + 30, true);
+      var clen = dv.getUint16(off + 32, true);
+      var lho = dv.getUint32(off + 42, true);
+      var name = decodeUtf8(u8.subarray(off + 46, off + 46 + nlen));
+      if(lho + 30 <= u8.length){
+        var lfn = dv.getUint16(lho + 26, true), lel = dv.getUint16(lho + 28, true);
+        var start = lho + 30 + lfn + lel;
+        entries[name] = {method: method, data: u8.subarray(start, Math.min(u8.length, start + csize))};
+      }
+      off += 46 + nlen + elen + clen;
+    }
+    return entries;
+  }
+  function zipEntryText(entries, name){
+    var e = entries[name];
+    if(!e) return Promise.resolve(null);
+    if(e.method === 0) return Promise.resolve(decodeUtf8(e.data));
+    if(e.method === 8) return inflateRawBytes(e.data).then(decodeUtf8);
+    return Promise.reject(new Error("不支持的压缩方式（method " + e.method + "）"));
+  }
+  function parseXlsxBuffer(buffer){
+    return new Promise(function(resolve){
+      if(!buffer || buffer.byteLength > XLSX_MAX_BYTES) throw new Error("文件过大（上限 8MB），请精简名单后再上传");
+      var entries = readZipEntries(buffer);
+      resolve(entries);
+    }).then(function(entries){
+      /* 按 workbook.xml 的首个工作表 + rels 定位工作表，失败则退回 sheet1.xml */
+      return Promise.all([zipEntryText(entries, "xl/workbook.xml"), zipEntryText(entries, "xl/_rels/workbook.xml.rels")]).then(function(res){
+        var wbXml = res[0] || "", relXml = res[1] || "", sheetPath = "xl/worksheets/sheet1.xml";
+        var sheetTag = (wbXml.match(/<sheet\b[^>]*>/) || [""])[0];
+        var rid = (sheetTag.match(/\br:id="([^"]+)"/) || [])[1];
+        if(rid && relXml){
+          var relTag = (relXml.match(new RegExp('<Relationship\\b[^>]*\\bId="' + rid + '"[^>]*>')) || [""])[0];
+          var target = (relTag.match(/\bTarget="([^"]+)"/) || [])[1];
+          if(target){
+            target = target.replace(/^\/+/, "");
+            sheetPath = target.indexOf("xl/") === 0 ? target : ("xl/" + target);
+          }
+        }
+        return Promise.all([zipEntryText(entries, "xl/sharedStrings.xml"), zipEntryText(entries, sheetPath)]).then(function(r2){
+          var shared = [];
+          var ssXml = r2[0] || "";
+          (ssXml.match(/<si\b[\s\S]*?<\/si>/g) || []).forEach(function(si){
+            var ts = si.match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || [];
+            shared.push(ts.map(function(t){ return xmlUnesc(t.replace(/^<t\b[^>]*>/, "").replace(/<\/t>$/, "")); }).join(""));
+          });
+          var sheetXml = r2[1];
+          if(!sheetXml) throw new Error("工作簿中没有可读取的工作表");
+          var rows = [];
+          (sheetXml.match(/<row\b[\s\S]*?<\/row>/g) || []).forEach(function(rowTag){
+            var arr = [], cells = rowTag.match(/<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/g) || [];
+            cells.forEach(function(cTag){
+              var refM = cTag.match(/\br="([A-Z]+)\d+"/);
+              var col = refM ? colIndexOf(refM[1]) : arr.length;
+              var typeM = cTag.match(/\bt="([^"]+)"/);
+              var type = typeM ? typeM[1] : "";
+              var vM = cTag.match(/<v\b[^>]*>([\s\S]*?)<\/v>/);
+              var val = "";
+              if(type === "s"){ val = shared[parseInt(vM && vM[1], 10)] || ""; }
+              else if(type === "inlineStr"){
+                var ts2 = cTag.match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || [];
+                val = ts2.map(function(t){ return xmlUnesc(t.replace(/^<t\b[^>]*>/, "").replace(/<\/t>$/, "")); }).join("");
+              }
+              else if(type === "b"){ val = (vM && vM[1] === "1") ? "TRUE" : "FALSE"; }
+              else { val = vM ? xmlUnesc(vM[1]) : ""; }
+              arr[col] = val;
+            });
+            if(arr.some(function(x){ return String(x == null ? "" : x).trim(); })) rows.push(arr);
+          });
+          var width = 0;
+          rows.forEach(function(r){ if(r.length > width) width = r.length; });
+          return rows.map(function(r){
+            var out = [];
+            for(var c = 0; c < width; c++) out.push(csvEscapeCell(r[c] == null ? "" : r[c]));
+            return out.join(",");
+          }).join("\n");
+        });
+      });
+    });
   }
   function loadFromRepo(silent){
     return fetch(ROSTER_URL + "?t=" + Date.now(), {cache:"no-store"})
@@ -801,9 +928,10 @@
   function openImport(){
     if(!isTeacher()){ requireTeacher(openImport); return; }
     var body =
-      '<p class="cf-sub">支持 Excel 复制粘贴（制表符分隔）、<b>.xls / .xlsx</b> 工作簿、CSV / TSV / TXT / JSON 文件；首行可以是表头。导入后生成 <code>选课名单.json</code>。</p>' +
-      '<label class="cf-field"><span>粘贴名单</span><textarea id="cfInput" rows="8" spellcheck="false" placeholder="序号,学号,姓名,专业&#10;1,2503408001,张三,信息资源管理&#10;2,2503408002,李四,图书馆学"></textarea></label>' +
-      '<label class="cf-field"><span>或选择文件（.xls / .xlsx / .csv / .tsv / .txt / .json）</span><input type="file" id="cfFile" accept=".xls,.xlsx,.csv,.tsv,.txt,.json,text/csv,application/json,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>' +
+      '<p class="cf-sub">支持选择 <b>.xlsx</b> 工作簿（内置读取，无需安装任何库）、CSV / TSV / TXT / JSON，或直接在 Excel 里复制整张表粘贴到下方。首行可以是表头。</p>' +
+      '<label class="cf-field"><span>方式一：粘贴名单（从 Excel 直接复制即可）</span><textarea id="cfInput" rows="8" spellcheck="false" placeholder="序号,学号,姓名,专业&#10;1,2503408001,张三,信息资源管理&#10;2,2503408002,李四,图书馆学"></textarea></label>' +
+      '<label class="cf-field"><span>方式二：选择文件（.xlsx / .csv / .tsv / .txt / .json）</span><input type="file" id="cfFile" accept=".xlsx,.csv,.tsv,.txt,.json,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>' +
+      '<p class="cf-sub" id="cfFileMsg" role="status"></p>' +
       '<p class="cf-sub" id="cfRepoState"></p>' +
       '<div id="cfPreview" class="cf-preview" hidden></div>';
     var foot =
@@ -814,40 +942,61 @@
     var m = openModal("导入选课名单", body, foot);
     updateRepoState();
 
+    function setFileMsg(text, warn){
+      var el = byId("cfFileMsg");
+      if(!el) return;
+      el.textContent = text || "";
+      el.style.color = warn ? "#b45309" : "";
+    }
+    function runParse(){
+      var text = byId("cfInput").value;
+      if(!text.trim()){ toast("请先粘贴名单或选择文件", "warn"); return; }
+      var parsed;
+      try { parsed = parseRosterText(text); }
+      catch(err){ setFileMsg(err.message, true); toast(err.message, "warn"); return; }
+      if(!parsed.rows.length){ setFileMsg("文件中没有读到学生数据行", true); toast("没有读到数据行", "warn"); return; }
+      setFileMsg("");
+      renderPreview(parsed);
+    }
+    byId("cfParse").addEventListener("click", runParse);
+
     byId("cfFile").addEventListener("change", function(e){
       var file = e.target.files && e.target.files[0];
       if(!file) return;
       var name = file.name.toLowerCase();
       var reader = new FileReader();
-      if(/\.(xls|xlsx)$/.test(name)){
+      if(/\.xlsx$/.test(name)){
+        setFileMsg("正在读取 " + file.name + " …");
         reader.onload = function(){
-          loadXlsxLib().then(function(XLSX){
-            var wb = XLSX.read(new Uint8Array(reader.result), {type:"array"});
-            var sheet = wb.SheetNames[0];
-            if(!sheet) throw new Error("工作簿中没有工作表");
-            var csv = XLSX.utils.sheet_to_csv(wb.Sheets[sheet], {blankrows:false});
-            byId("cfInput").value = csv;
-            toast("已读取工作表“" + sheet + "”，请点击“解析并预览”");
+          parseXlsxBuffer(reader.result).then(function(text){
+            if(!text.trim()) throw new Error("工作表没有内容");
+            byId("cfInput").value = text;
+            setFileMsg("已读取 " + file.name + "，已自动生成预览，请在下方确认列对应关系。");
+            toast("已读取 Excel，已自动生成预览");
+            runParse();
           }).catch(function(err){
-            toast("Excel 读取失败：" + err.message + "；可另存为 CSV 后导入", "warn");
+            setFileMsg("Excel 读取失败：" + err.message, true);
+            toast("Excel 读取失败：" + err.message, "warn");
           });
         };
-        reader.onerror = function(){ toast("文件读取失败", "warn"); };
+        reader.onerror = function(){ setFileMsg("文件读取失败，请重试", true); };
         reader.readAsArrayBuffer(file);
         return;
       }
-      reader.onload = function(){ byId("cfInput").value = String(reader.result || ""); toast("文件已读入，请点击“解析并预览”"); };
-      reader.onerror = function(){ toast("文件读取失败", "warn"); };
+      if(/\.xls$/.test(name)){
+        setFileMsg("旧版 .xls 暂不支持直接读取：请在 Excel 里「另存为」.xlsx 或 CSV 后再选择，或直接复制单元格粘贴到上方。", true);
+        toast("请将 .xls 另存为 .xlsx 或 CSV", "warn");
+        return;
+      }
+      setFileMsg("正在读取 " + file.name + " …");
+      reader.onload = function(){
+        byId("cfInput").value = String(reader.result || "");
+        setFileMsg("已读取 " + file.name + "，已自动生成预览。");
+        toast("文件已读入并生成预览");
+        runParse();
+      };
+      reader.onerror = function(){ setFileMsg("文件读取失败，请重试", true); };
       reader.readAsText(file, "UTF-8");
-    });
-    byId("cfParse").addEventListener("click", function(){
-      var text = byId("cfInput").value;
-      if(!text.trim()){ toast("请先粘贴名单或选择文件", "warn"); return; }
-      var parsed;
-      try { parsed = parseRosterText(text); }
-      catch(err){ toast(err.message, "warn"); return; }
-      if(!parsed.rows.length){ toast("没有读到数据行", "warn"); return; }
-      renderPreview(parsed);
     });
   }
   function renderPreview(parsed){
@@ -877,7 +1026,7 @@
       "✅ 可导入 " + check.ok + " 行 · ⏭ 将跳过 " + check.skipped + " 行" +
       (check.hasProblem ? "（详见“校验”列，问题行已高亮）" : "（未发现数据问题）") + "</div>";
     box.innerHTML =
-      '<div class="cf-preview-head">识别到 ' + parsed.rows.length + " 行 · 请在第一行下拉框确认列对应关系（下方预览前 8 行）</div>" +
+      '<div class="cf-preview-head">识别到 ' + parsed.rows.length + " 行 · 第一行是每列对应字段（已自动匹配，可下拉修改）；确认预览无误后点「确认导入」即可，无需勾选其他项</div>" +
       summary +
       '<div class="cf-table-scroll"><table class="cf-table cf-preview-table"><thead>' + head + "</thead><tbody>" + body + "</tbody></table></div>" +
       '<button type="button" class="cf-btn" id="cfConfirm">确认导入</button>';
@@ -958,17 +1107,20 @@
     var m = state.modal;
     m.querySelector(".cf-modal-title").textContent = "导入完成";
     var skipped = arguments[2] || 0, filledMajor = arguments[3] || 0;
+    var shared = isSharedMode();
+    var tip = shared
+      ? '<p class="cf-sub"><b>已自动同步到在线课堂服务</b>：无需勾选或填写任何令牌，也无需选择本地目录。教师刷新或学生进入课堂即可看到这份名单。</p>'
+      : '<p class="cf-sub">单机模式：名单已保存在本机浏览器，可下载 <code>选课名单.json</code> 备份；切到在线课堂服务后名单会自动同步给全班。</p>';
     m.querySelector(".cf-modal-body").innerHTML =
       '<div class="cf-ok"><b>✓ 导入完成：成功 ' + added + " 行 / 跳过 " + skipped + " 行</b>" +
       (filledMajor ? '<p class="cf-sub">其中 ' + filledMajor + ' 行专业为空，已自动填「未填写」。</p>' : "") +
-      "<p>已生成 <code>选课名单.json</code>，包含序号、学号、姓名、专业（另含状态、备注），并自动下载了一份。跳过行为：学号格式非法（非 8–12 位数字）或重复学号。</p>" +
-      '<p class="cf-sub">点击下方「上传到线上仓库」，用有写权限的 GitHub 令牌即可把 <code>选课名单.json</code> 直接提交到线上仓库；也可写入本地目录或下载后手动提交。</p></div>' +
+      "<p>已生成 <code>选课名单.json</code>，包含序号、学号、姓名、专业（另含状态、备注）。跳过行为：学号格式非法（非 8–12 位数字）或重复学号。</p>" +
+      tip + "</div>" +
       '<pre class="cf-json-preview">' + esc(json.slice(0, 1200)) + (json.length > 1200 ? "\n…" : "") + "</pre>";
     m.querySelector(".cf-modal-foot").innerHTML =
-      '<button type="button" class="cf-btn" data-cf-modal="save">上传到线上仓库</button>' +
-      '<button type="button" class="cf-btn ghost" data-cf-modal="localSave">写入本地目录</button>' +
-      '<button type="button" class="cf-btn ghost" data-cf-modal="download">重新下载 JSON</button>' +
-      '<button type="button" class="cf-btn ghost" data-cf-modal="roster">查看全班名单</button>' +
+      '<button type="button" class="cf-btn" data-cf-modal="roster">查看全班名单</button>' +
+      '<button type="button" class="cf-btn ghost" data-cf-modal="download">下载 JSON 备份</button>' +
+      (shared ? '' : '<button type="button" class="cf-btn ghost" data-cf-modal="localSave">写入本地目录</button><button type="button" class="cf-btn ghost" data-cf-modal="save">上传到 GitHub 仓库</button>') +
       '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>';
     wireFoot();
   }
@@ -1037,15 +1189,16 @@
         "<th>序号</th><th>学号</th><th>姓名</th><th>专业</th><th>状态</th><th>备注</th>" +
       "</tr></thead><tbody id=\"cfRosterRows\">" + rowsHtml() + "</tbody></table></div>" +
       '<p class="cf-sub" id="cfRepoState"></p>' +
-      '<p class="cf-sub">状态与备注保存在本机浏览器；上传到线上仓库后全班可见。更新时间：' + esc(state.roster.更新时间 || "—") + "</p>";
-    var foot =
-      '<button type="button" class="cf-btn" data-cf-modal="save">上传到线上仓库</button>' +
-      '<button type="button" class="cf-btn ghost" data-cf-modal="localSave">写入本地目录</button>' +
-      '<button type="button" class="cf-btn ghost" data-cf-modal="download">下载 JSON</button>' +
-      '<button type="button" class="cf-btn ghost" data-cf-modal="rebind">换本地目录</button>' +
-      '<button type="button" class="cf-btn ghost" data-cf-modal="reload">从仓库载入</button>' +
+      '<p class="cf-sub">状态与备注保存后同步到当前课堂；更新时间：' + esc(state.roster.更新时间 || "—") + "</p>";
+    var foot = (isSharedMode()
+      ? '<button type="button" class="cf-btn ghost" data-cf-modal="download">下载 JSON 备份</button>'
+      : '<button type="button" class="cf-btn" data-cf-modal="save">上传到 GitHub 仓库</button>' +
+        '<button type="button" class="cf-btn ghost" data-cf-modal="localSave">写入本地目录</button>' +
+        '<button type="button" class="cf-btn ghost" data-cf-modal="download">下载 JSON</button>' +
+        '<button type="button" class="cf-btn ghost" data-cf-modal="rebind">换本地目录</button>') +
       '<button type="button" class="cf-btn ghost" data-cf-modal="import">重新导入</button>' +
-      '<button type="button" class="cf-btn danger" data-cf-modal="clear">清空名单</button>';
+      '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>' +
+      (!isSharedMode() ? '<button type="button" class="cf-btn danger" data-cf-modal="clear">清空名单</button>' : '');
     var m = openModal("全班名单 · 考勤标记", body, foot);
     updateRepoState();
     var mb = m.querySelector(".cf-modal-body");
@@ -1060,6 +1213,7 @@
           state.roster.学生[i].备注 = e.target.value;
           state.roster.更新时间 = new Date().toLocaleString("zh-CN");
           saveLocal();
+          if(cloud() && typeof cloud().saveRoster === "function") cloud().saveRoster(rosterJson()).catch(function(){});
         }
       }
     });
@@ -1072,6 +1226,7 @@
       s.备注 = s.备注 || "";
       state.roster.更新时间 = new Date().toLocaleString("zh-CN");
       saveLocal();
+      if(cloud() && typeof cloud().saveRoster === "function") cloud().saveRoster(rosterJson()).catch(function(){});
       e.target.className = "cf-status cf-s-" + (STATUS_CODE[s.状态] || "other");
       refreshRosterRows();
       toast(s.姓名 + " 已标记为“" + s.状态 + "”");
@@ -1356,12 +1511,15 @@
     var el = byId("cfQmList");
     if(!el) return;
     var kw = state.quickMark.keyword.toLowerCase();
+    var total = state.roster.学生.length;
     var list = state.roster.学生.map(function(s, i){ return {s:s, i:i}; }).filter(function(r){
       if(!kw) return true;
       return [r.s.姓名, r.s.学号, r.s.专业].join(" ").toLowerCase().indexOf(kw) > -1;
-    }).slice(0, kw ? 8 : 6);
+    });
+    var cnt = byId("cfQmCount");
+    if(cnt) cnt.textContent = total ? (kw ? "筛选到 " + list.length + " / 共 " + total + " 人" : "共 " + total + " 人，已全部列出（可在上方搜索姓名/学号）") : "";
     if(!list.length){
-      el.innerHTML = '<div class="cf-empty">' + (state.roster.学生.length ? "没有匹配的学生" : "请先在教师端导入名单") + "</div>";
+      el.innerHTML = '<div class="cf-empty">' + (total ? "没有匹配的学生" : "请先在教师端导入名单") + "</div>";
       return;
     }
     el.innerHTML = list.map(function(r){
@@ -1390,6 +1548,7 @@
       box.innerHTML =
         '<div id="cfQmStats" class="cf-qm-stats"></div>' +
         '<div class="cf-qm-bar"><input id="cfQmSearch" class="cf-search" type="search" placeholder="输入姓名 / 学号，一键标注请假或缺勤" value="' + esc(state.quickMark.keyword) + '"></div>' +
+        '<div id="cfQmCount" class="cf-qm-count"></div>' +
         '<div id="cfQmList" class="cf-qm-list"></div>' +
         '<div id="cfQmRecent" class="cf-qm-recent"></div>';
       byId("cfQmSearch").addEventListener("input", function(){ state.quickMark.keyword = this.value.trim(); renderQmList(); });
@@ -1920,6 +2079,7 @@
   /* 供自动化检查使用 */
   window.ClassFlow = {
     parseText: parseRosterText,
+    parseXlsxBuffer: parseXlsxBuffer,
     guessMapping: guessMapping,
     validateRoster: validateRoster,
     rosterJson: rosterJson,

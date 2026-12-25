@@ -161,7 +161,7 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   const sb2 = {
     window: {document:doc2, localStorage:ls2, location:{pathname:"/index.html"}, addEventListener(){}, setTimeout, clearTimeout, setInterval, clearInterval},
     document: doc2, localStorage: ls2, console,
-    TextEncoder, Uint8Array, Promise, Math, Date, JSON, String, Number, parseInt, isNaN,
+    TextEncoder, TextDecoder, Uint8Array, DataView, Blob, Response, DecompressionStream, Promise, Math, Date, JSON, String, Number, parseInt, isNaN,
     encodeURIComponent, decodeURIComponent, btoa, unescape,
     setTimeout, clearTimeout, setInterval, clearInterval,
     fetch: () => Promise.reject(new Error("offline")),
@@ -185,6 +185,16 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("核验后悬浮条显示名单入口", dockButtons.roster.hidden === false);
   CF2.openImport();
   ok("教师端可打开名单导入", mk("modalPart:.cf-modal-title").textContent === "导入选课名单");
+  ok("xlsx 读取内置零外部依赖", core.indexOf("function parseXlsxBuffer(") > -1 && core.indexOf("XLSX_LIB") === -1 && core.indexOf("xlsx.full.min.js") === -1);
+  {
+    const xbuf = fs.readFileSync(path.join(ROOT, "学生名单-ISAD-2026.xlsx"));
+    const xab = xbuf.buffer.slice(xbuf.byteOffset, xbuf.byteOffset + xbuf.byteLength);
+    let xcsv = "";
+    try { xcsv = await CF2.parseXlsxBuffer(xab); } catch(e){ xcsv = ""; }
+    const xp = CF2.parseText(xcsv), xg = CF2.guessMapping(xp), xv = CF2.validateRoster(xp, xg);
+    ok("内置读取真实 .xlsx 名单并自动匹配列（75 行全部可导入）", xp.rows.length === 75 && xg.学号 === 1 && xg.姓名 === 2 && xv.ok === 75 && xv.skipped === 0);
+  }
+  ok("一键考勤列表不再截断为 6 人", core.indexOf(").slice(0, kw ? 8 : 6)") === -1 && css.indexOf("max-height:220px") === -1);
   ok("课堂码验证后即作废（不卡在已用码页面）", (await C2.hasDemoCode()) === false);
   ok("已用课堂码不可重复验证", (await CF2.unlockTeacher("guard-code-2026")) === false);
   ok("首页支持教师凭令牌或原设备恢复教师端", html.indexOf("恢复教师端") > -1 && html.indexOf("canResumeTeacher") > -1 && html.indexOf("resumeTeacher") > -1);
