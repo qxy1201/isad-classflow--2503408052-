@@ -1,4 +1,5 @@
 # 局域网课堂运行时数据（含学生互动信息，不入库）
+05-实施成果/tests/.tmp-lan-db-*.json
 server/lan-db.json
 server/lan-db.json.tmp
 server/classroom-db.json

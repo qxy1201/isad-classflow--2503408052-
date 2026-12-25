@@ -1,0 +1,17 @@
+{
+  "name": "isad-classflow-2503408052",
+  "version": "1.3.1",
+  "private": true,
+  "description": "ISAD 期末上机 · ClassFlow 网页端可靠性与安全增强（瞿欣媛 2503408052）",
+  "scripts": {
+    "test": "node run-all-tests.js",
+    "test:unit": "node 05-实施成果/tests/run-tests.js",
+    "test:roster": "node 05-实施成果/tests/real-roster-test.js",
+    "test:demo": "node 05-实施成果/demo/verify-demo.js",
+    "test:lan": "node 05-实施成果/demo/verify-lan.js",
+    "start": "node server/lan-server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

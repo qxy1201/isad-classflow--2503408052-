@@ -1,0 +1,24 @@
+ClassFlow 仓内一键复核（零外部依赖，不写线上云端）
+========================================================
+
+[1/6] 全量 JS 语法检查（node --check）
+  PASS  11 个 JS 文件全部通过
+
+[2/6] A1/A3 自动化验收 · tests/run-tests.js
+  PASS  PASS=12  FAIL=0
+
+[3/6] 真实名单导入验收 · tests/real-roster-test.js
+  PASS  PASS: 15 | FAIL: 0
+
+[4/6] 演示页自检 · demo/verify-demo.js
+  PASS  演示页自检结果：41 通过 / 0 失败
+
+[5/6] 局域网端到端 · demo/verify-lan.js
+  PASS  局域网端到端测试结果：42 通过 / 0 失败
+
+[6/6] 红线检查（明文凭据 / 真实云端 SDK 引用）
+  PASS  9 个交付文件无明文凭据、演示页不连真实云端
+
+--------------------------------------------------------
+汇总：6/6 组通过，0 组失败
+证据文件：05-实施成果/tests/evidence/all-tests-output.txt

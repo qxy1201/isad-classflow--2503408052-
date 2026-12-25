@@ -7,13 +7,13 @@
 "use strict";
 const http = require("http");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const {spawn} = require("child_process");
 
 const ROOT = path.resolve(__dirname, "../..");
 const PORT = 18080 + (process.pid % 200);
-const TMP_DB = path.join(os.tmpdir(), "cf-lan-test-" + process.pid + ".json");
+// 测试数据库落在仓库内（测试结束即删除），保证所有测试产物不离开本仓库
+const TMP_DB = path.join(ROOT, "05-实施成果/tests/.tmp-lan-db-" + process.pid + ".json");
 const CODE = "lan-verify-code-2026";
 
 let pass = 0, fail = 0;
