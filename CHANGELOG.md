@@ -5,6 +5,37 @@
 
 ---
 
+## [1.12.0-w16] - 2026-12-25 — 非开课时间学生可回看往期课堂报告（独立回看入口，仍不能进入上课页面）
+
+用户要求：「非开课时间学生可以查看往期课堂报告，但不能进入上课页面。」
+
+### 改动文件
+
+| 文件 | 改动类型 | 改动原因 |
+| --- | --- | --- |
+| `server/lan-server.js` | 修改 | `emptyDb()` 增 `reportHistory: []`；新增 `archiveReport(room, record)` 与 `reportBrief(entry)`：`/api/report/end` 固化报告时同步归档一份到 `db.reportHistory`（最多 30 份，跨课堂保留，仅 `/api/reset` 清空）；新增 `GET /api/reports`：`?room=` 返回往期报告摘要列表（只含结束时间/题目数/作答人数/总正确率/签到/弹幕数，不含姓名与答卷），`?room=&id=&name=` 返回该份报告的学生个人投影 `studentReport()`（带有效教师令牌才返回详细报告），按课堂号隔离、不存在返回 404。 |
+| `05-实施成果/demo/mock-cloud.js` | 修改 | `state.data` 增 `reportHistory: []`（读取旧数据自动补齐、`clearAll()` 清空）；`endClass()` 固化报告时同步归档一份；新增并导出 `listPastReports(room)`（摘要列表）与 `fetchPastReport(id, name, room)`（本人投影），与局域网服务端口径一致。 |
+| `05-实施成果/demo/lan-cloud.js` | 修改 | 新增并导出 `listPastReports(room)`（`GET /api/reports?room=`）与 `fetchPastReport(id, name, room)`（`GET /api/reports?room=&id=&name=`）。 |
+| `05-实施成果/classflow.js` | 修改 | 新增往期报告回看：`openPastReports(room?, name?, autoQuery?)` 弹窗（课堂号 + 姓名查询）、`loadPastReports()` 读取摘要列表、`renderPastReportList()` 渲染列表（结束时间/题目数/作答人数/总正确率/签到/弹幕/查看报告）、`viewPastReport(id)` 展示学生投影；`wireFoot` 拦截 `data-cf-modal="pastView"` 读取 `data-rpt-id`；`dispatch` 增 `pastQuery` / `pastBack`；导出 `openPastReports`。回看过程不调用 `enterRoom/enterAs`，不改变学生身份，也不进入课堂页面。 |
+| `index.html` | 修改 | 学生端卡片下新增独立入口「查看往期课堂报告（非上课时间可回看，不能进入上课页面）」，点击调用 `CF.openPastReports()`；「上课三步」③补充课后回看说明。 |
+| `05-实施成果/demo/classflow-demo.css` | 修改 | 新增 `.past-report-link`、`.cf-past-query`、`.cf-past-list`、`.cf-past-item`、`.cf-past-main`、`.cf-past-time` 样式。 |
+| `05-实施成果/demo/verify-demo.js` | 修改 | 新增断言（104→122）：首页入口与开窗绑定、往期报告函数与样式、服务端归档接口；单机模式归档列表摘要且不含姓名、按姓名回看投影且不泄露他人姓名、不填姓名仅班级汇总、不存在报错、回看后仍不能进入课堂、新课堂开始后往期报告仍保留、`clearAll` 后清空。 |
+| `05-实施成果/demo/verify-lan.js` | 修改 | 新增断言（164→179）：`/api/reports` 摘要列表、列表与投影不泄露他人姓名、按姓名回看投影、不填姓名仅汇总、不存在 404、按课堂号隔离、回看后 `/api/enter` 仍 403；沿用原码开新课后往期报告保留、再次结束累积且最新在前、新码设定不清空归档、`/api/reset` 清空归档；`lan-cloud.js` 接口齐备。 |
+| `04-详细设计.md` / `06-测试报告.md` / `07-部署交付.md` / `08-AI交互过程证明.md` / `server/README.md` | 修改 | 同步 §4.6 往期报告归档机制、REG-07/08 数字、版本与使用说明、D8 I-33 与 §5.21。 |
+
+### 关键实现说明
+
+- **课堂进行中与往期报告解耦**：`db.reports[room]` 仍表示「本节课已结束、尚未开始新课堂」，会在新课堂验证课堂码/恢复教师端/重新开放时清理；`db.reportHistory` 是跨课堂的归档，不清空。因此新课堂开始后学生仍能回看上一节（及更早）的报告，但课堂页面依旧无法进入。
+- **隐私边界**：往期列表只返回聚合摘要；单份报告默认走 `studentReport()` 投影（只含班级汇总、每题正确率/分布与本人作答），只有持有效教师令牌才返回详细报告；列表与投影均断言不含其他学生姓名。
+- **不改变进入限制**：回看入口在首页学生卡片，只是弹窗查询，不写学生身份、不调用 `enterRoom`；`/api/enter` 对非课堂期间学生仍返回 403。
+
+### 验证
+
+- `npm test` → 7/7 组通过（12 个 JS 语法、12/12、15/15、122/122、179/179、数据入仓校验、9 个交付文件红线检查），证据见 `05-实施成果/tests/evidence/all-tests-output.txt`。
+- 往期报告归档：结束课堂后 `/api/reports` 返回 1 条摘要（不含姓名），按姓名回看投影 `me.accuracy=50` 且不泄露他人；沿用原码开新课后归档仍为 1 条可回看，再次结束变为 2 条且最新在前；设新码不清空归档；`/api/reset` 后清空。
+
+---
+
 ## [1.0.0-w15] - 2026-12-18 — A1 名单健壮性 + A3 教师身份改进
 
 ### 范围说明

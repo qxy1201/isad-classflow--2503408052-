@@ -320,6 +320,30 @@ function spawnSecond(port, dbFile, extraEnv){
     r = await req("POST", "/api/report/end", {room: "ISAD-2026", token: resumedToken, by: "测试教师"});
     ok("教师结束课堂并固化课堂报告", r.status === 200 && r.json.ok === true && r.json.ended === true && !!r.json.endedAt && r.json.report.summary.totalQuestions === 3 && r.json.codeReused === true && r.json.classActive === false);
 
+    /* 往期课堂报告：非开课时间学生可回看（列表摘要 + 本人投影），但仍不能进入课堂页面 */
+    r = await req("GET", "/api/reports?room=ISAD-2026");
+    ok("往期报告列表返回已归档摘要", r.status === 200 && r.json.ok === true && Array.isArray(r.json.reports) && r.json.reports.length === 1 &&
+      r.json.reports[0].room === "ISAD-2026" && !!r.json.reports[0].id && !!r.json.reports[0].endedAt &&
+      r.json.reports[0].summary.totalQuestions === 3 && r.json.reports[0].summary.overallAccuracy === 50 &&
+      r.json.reports[0].report === undefined);
+    const pastId = r.json.reports[0].id;
+    ok("往期报告列表不泄露学生姓名", r.text.indexOf("瞿欣媛") === -1 && r.text.indexOf("测试同学") === -1);
+    r = await req("GET", "/api/reports?room=ISAD-2026&id=" + encodeURIComponent(pastId) + "&name=" + encodeURIComponent(student.nickname));
+    ok("非开课时间学生可按姓名回看往期报告投影", r.status === 200 && r.json.ok === true && !!r.json.report &&
+      r.json.report.me && r.json.report.me.accuracy === 50 && r.json.report.summary.overallAccuracy === 50 &&
+      r.json.report.questions.length === 3 && r.json.report.students === undefined &&
+      r.json.report.questions.every(function(q){ return q.answers === undefined; }) &&
+      r.json.report.questions.some(function(q){ return q.myAnswer && q.myAnswer.correct === true; }));
+    ok("往期报告学生投影不泄露他人姓名", r.text.indexOf("瞿欣媛") === -1);
+    r = await req("GET", "/api/reports?room=ISAD-2026&id=" + encodeURIComponent(pastId));
+    ok("往期报告不填姓名只返回班级汇总", r.status === 200 && r.json.ok === true && r.json.report.me.answered === 0 && r.json.report.summary.overallAccuracy === 50);
+    r = await req("GET", "/api/reports?room=ISAD-2026&id=no-such-report");
+    ok("往期报告不存在返回 404", r.status === 404 && r.json.ok === false);
+    r = await req("GET", "/api/reports?room=OTHER-ROOM&id=" + encodeURIComponent(pastId) + "&name=" + encodeURIComponent(student.nickname));
+    ok("往期报告按课堂号隔离", r.status === 404);
+    r = await req("POST", "/api/enter", {identity: student, deviceId: "dev-past-view-01"});
+    ok("回看往期报告后学生仍不能进入课堂页面", r.status === 403 && r.json.inClass === false && /不在课堂时间/.test(r.json.error));
+
     /* 结束课堂即进入非课堂期间：学生端无法进入与互动；教师原课堂码保留可沿用 */
     r = await req("POST", "/api/enter", {identity: student, deviceId: "dev-after-end-01"});
     ok("结束课堂后学生无法进入（非课堂期间）", r.status === 403 && r.json.ok === false && r.json.inClass === false && /已结束/.test(r.json.error) && /不在课堂时间/.test(r.json.error));
@@ -361,8 +385,14 @@ function spawnSecond(port, dbFile, extraEnv){
     ok("沿用开课后学生端同步恢复课堂进行中", r.status === 200 && r.json.classActive === true && r.json.ended === false);
     r = await req("GET", "/api/report?room=ISAD-2026&name=" + encodeURIComponent(student.nickname));
     ok("沿用开课后上节课固化报告已清理", r.json.ended === false && !r.json.report);
+    r = await req("GET", "/api/reports?room=ISAD-2026");
+    ok("沿用原码开新课后往期报告仍保留可回看", r.status === 200 && r.json.ok === true && r.json.reports.length === 1 && r.json.reports[0].id === pastId);
+    r = await req("GET", "/api/reports?room=ISAD-2026&id=" + encodeURIComponent(pastId) + "&name=" + encodeURIComponent(student.nickname));
+    ok("新课堂开始后仍可按姓名回看往期报告投影", r.status === 200 && r.json.ok === true && r.json.report.me.accuracy === 50 && r.json.report.students === undefined);
     r = await req("POST", "/api/report/end", {room: "ISAD-2026", token: reuseToken});
     ok("沿用开课后可再次结束课堂", r.status === 200 && r.json.ended === true && r.json.codeReused === true);
+    r = await req("GET", "/api/reports?room=ISAD-2026");
+    ok("多次结束课堂累积往期报告且最新在前", r.status === 200 && r.json.reports.length === 2 && r.json.reports[0].id !== pastId && r.json.reports[1].id === pastId);
 
     /* 新教师/新课堂直接设新码：仅设新码未验证开课时学生仍不能进入，验证后才开课 */
     r = await req("POST", "/api/code", {code: "new-class-code-2026", deviceId: "teacher-dev-new"});
@@ -371,6 +401,8 @@ function spawnSecond(port, dbFile, extraEnv){
     ok("仅设新码未验证开课时学生仍不能进入", r.status === 403 && /不在课堂时间/.test(r.json.error));
     r = await req("GET", "/api/report?room=ISAD-2026&name=" + encodeURIComponent(student.nickname));
     ok("新课堂码设定后上节课报告已清理", r.json.ended === false && !r.json.report);
+    r = await req("GET", "/api/reports?room=ISAD-2026");
+    ok("新课堂设新码不清空往期报告归档", r.status === 200 && r.json.ok === true && r.json.reports.length === 2);
     r = await req("GET", "/api/hello?deviceId=teacher-dev-1");
     ok("新课堂设码后旧教师设备绑定已清除", r.json.teacherSessionValid === false && r.json.hasTeacherSession === false);
     r = await req("POST", "/api/session/resume", {deviceId: "teacher-dev-1"});
@@ -431,6 +463,8 @@ function spawnSecond(port, dbFile, extraEnv){
     ok("重置接口清空数据", r.json.ok === true);
     r = await req("GET", "/api/danmaku?room=ISAD-2026&since=0");
     ok("重置后弹幕为空", r.json.length === 0);
+    r = await req("GET", "/api/reports?room=ISAD-2026");
+    ok("重置后往期报告归档清空", r.status === 200 && r.json.ok === true && r.json.reports.length === 0);
 
     const vm = require("vm");
     const sandbox = {window: {}, localStorage: {getItem: () => null, setItem: () => {}, removeItem: () => {}}, fetch: () => Promise.resolve({ok: true, json: () => Promise.resolve({})})};
@@ -445,7 +479,7 @@ function spawnSecond(port, dbFile, extraEnv){
       "withdrawQuestion","submitAnswer","fetchAnswers","poll","clearAll",
       "enterRoom","leaveRoom","fetchAttendanceWindow","saveAttendanceWindow","fetchMyAnswers",
       "canResumeTeacher","resumeTeacher","sync","hasTeacherSession",
-      "fetchReport","endClass","reopenClass"
+      "fetchReport","listPastReports","fetchPastReport","endClass","reopenClass"
     ].forEach(function(m){ ok("接口齐备: " + m, typeof L[m] === "function"); });
 
     console.log("\n局域网端到端测试结果：" + pass + " 通过 / " + fail + " 失败");

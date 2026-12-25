@@ -33,7 +33,7 @@ function emptyDb(){
     code: null, lastCode: null, classActive: false, classSeenAt: 0,
     usedCodes: [], sessions: [], sessionSeen: {}, teacherDevices: [], roster: null,
     attendance: {}, deviceNames: {}, attendanceLog: [],
-    attWindow: null, reports: {}
+    attWindow: null, reports: {}, reportHistory: []
   };
 }
 
@@ -355,6 +355,38 @@ function studentReport(full, name){
   return {
     room: full.room, generatedAt: full.generatedAt, endedAt: full.endedAt || "",
     summary: full.summary, questions: qs, me: me
+  };
+}
+
+/* 往期课堂报告归档：结束课堂时额外留存一份（跨课堂不清理，仅 /api/reset 清空），
+   供非开课时间学生回看；列表只返回摘要，回看走 studentReport 投影，不含他人姓名与答卷 */
+var REPORT_HISTORY_MAX = 30;
+function archiveReport(room, record){
+  if(!Array.isArray(db.reportHistory)) db.reportHistory = [];
+  var id = "R" + Date.now().toString(36) + "-" + (db.reportHistory.length + 1);
+  db.reportHistory.push({
+    id: id, room: room,
+    ended_at: (record && record.ended_at) || "",
+    ended_by: (record && record.ended_by) || "",
+    report: (record && record.report) || null
+  });
+  if(db.reportHistory.length > REPORT_HISTORY_MAX){
+    db.reportHistory = db.reportHistory.slice(-REPORT_HISTORY_MAX);
+  }
+  return id;
+}
+function reportBrief(entry){
+  var s = (entry.report && entry.report.summary) || {};
+  return {
+    id: entry.id, room: entry.room, endedAt: entry.ended_at || "",
+    generatedAt: (entry.report && entry.report.generatedAt) || "",
+    summary: {
+      totalQuestions: s.totalQuestions || 0,
+      participantsAnswered: s.participantsAnswered || 0,
+      overallAccuracy: (s.overallAccuracy == null ? null : s.overallAccuracy),
+      attendanceIn: s.attendanceIn || 0,
+      totalDanmaku: s.totalDanmaku || 0
+    }
   };
 }
 
@@ -886,6 +918,30 @@ function handleApi(req, res, url){
     });
     return;
   }
+  /* 往期课堂报告（非开课时间学生可回看，但不能进入上课页面）：
+     GET /api/reports?room=            → 已归档报告摘要列表（不含姓名/答卷）
+     GET /api/reports?room=&id=&name=  → 指定报告的学生个人投影（教师令牌可看详细） */
+  if(p === "/api/reports" && req.method === "GET"){
+    var histRoom = trim(q.get("room") || "ISAD-2026");
+    var histId = trim(q.get("id") || "");
+    var hist = Array.isArray(db.reportHistory) ? db.reportHistory : [];
+    if(histId){
+      var hit = hist.filter(function(x){ return x.id === histId && x.room === histRoom && x.report; })[0];
+      if(!hit){ send(res, 404, {ok: false, error: "往期报告不存在或已过期"}); return; }
+      if(validTeacherToken(q.get("token") || "")){
+        send(res, 200, {ok: true, id: hit.id, room: hit.room, endedAt: hit.ended_at, report: hit.report});
+        return;
+      }
+      var histView = studentReport(hit.report, q.get("name") || "");
+      histView.endedAt = hit.ended_at || histView.endedAt || "";
+      send(res, 200, {ok: true, id: hit.id, room: hit.room, endedAt: hit.ended_at, report: histView});
+      return;
+    }
+    var histList = hist.filter(function(x){ return x.room === histRoom && x.report; })
+      .slice().reverse().map(reportBrief);
+    send(res, 200, {ok: true, room: histRoom, reports: histList});
+    return;
+  }
   /* 课堂报告：教师端详细报告（需教师令牌），学生端在课堂结束后只看本人投影 */
   if(p === "/api/report" && req.method === "GET"){
     var rpRoom = q.get("room") || "ISAD-2026";
@@ -914,6 +970,7 @@ function handleApi(req, res, url){
       report.endedBy = trim(b.by || "");
       if(!db.reports) db.reports = {};
       db.reports[erRoom] = {ended_at: report.endedAt, ended_by: report.endedBy, report: report};
+      archiveReport(erRoom, db.reports[erRoom]);
       /* 结束课堂：清空本节课互动数据（题目/答卷/弹幕/考勤/时段），报告保留供课后查看 */
       db.questions = db.questions.filter(function(q){ return q.room !== erRoom; });
       db.answers = db.answers.filter(function(a){ return a.room !== erRoom; });

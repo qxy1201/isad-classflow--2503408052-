@@ -59,6 +59,7 @@
           <p class="role-hint" id="studentHint">仅在教师开课期间可进入；进入后先点「签到」，下课前点「签退」；同一设备只能用一个姓名签到。</p>
           <button class="role-btn" type="submit">进入课堂</button>
         </form>
+        <button type="button" id="pastReportBtn" class="role-link past-report-link">查看往期课堂报告（非上课时间可回看，不能进入上课页面）</button>
       </section>
     </div>
 
@@ -67,7 +68,7 @@
       <div class="help-grid" id="helpGrid">
         <div><b>① 教师先打开本页</b><span>设定课堂码 → 进入教师端 → 导入学生名单。</span></div>
         <div><b>② 教师验证课堂码开课</b><span>把本页网址发给学生；学生选「学生端」填课堂号与姓名进入（非课堂期间无法进入），点「签到」。</span></div>
-        <div><b>③ 课堂互动与下课</b><span>教师端看签到、发题、管弹幕、看报告；下课前学生点「签退」。教师点「结束课堂」后学生端停止进入，课堂码可沿用至下一节课。</span></div>
+        <div><b>③ 课堂互动与下课</b><span>教师端看签到、发题、管弹幕、看报告；下课前学生点「签退」。教师点「结束课堂」后学生端停止进入、课堂码可沿用至下一节课；课后学生可在首页点「查看往期课堂报告」回看本人表现，但仍不能进入上课页面。</span></div>
       </div>
       <p class="help-foot" id="runStatus"></p>
     </section>
@@ -205,6 +206,12 @@
       var name = document.getElementById("sName").value.trim();
       if(!name){ fail("请填写姓名"); return; }
       CF.enterAs("student", room, name).catch(function(err){ fail(err.message || "进入学生端失败"); });
+    });
+
+    var pastBtn = document.getElementById("pastReportBtn");
+    if(pastBtn) pastBtn.addEventListener("click", function(){
+      if(!CF || typeof CF.openPastReports !== "function"){ fail("当前模式暂不支持查看往期课堂报告"); return; }
+      CF.openPastReports();
     });
   })();
   </script>

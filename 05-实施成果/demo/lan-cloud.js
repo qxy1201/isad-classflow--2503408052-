@@ -262,6 +262,16 @@
     }
     return api(p, "GET");
   }
+  /* 往期课堂报告：非开课时间学生可回看（列表仅摘要；单份按姓名取本人投影，不含他人姓名） */
+  function listPastReports(room){
+    return api("/api/reports?room=" + encodeURIComponent(room || roomOf()), "GET")
+      .then(function(d){ return (d && d.reports) || []; })
+      .catch(function(){ return []; });
+  }
+  function fetchPastReport(id, name, room){
+    return api("/api/reports?room=" + encodeURIComponent(room || roomOf()) +
+      "&id=" + encodeURIComponent(id || "") + "&name=" + encodeURIComponent(name || ""), "GET");
+  }
   function endClass(room){
     return post("/api/report/end", {room: room || roomOf(), token: getTeacherToken(), by: (state.identity && state.identity.nickname) || ""});
   }
@@ -330,6 +340,8 @@
     saveAttendanceWindow: saveAttendanceWindow,
     fetchMyAnswers: fetchMyAnswers,
     fetchReport: fetchReport,
+    listPastReports: listPastReports,
+    fetchPastReport: fetchPastReport,
     endClass: endClass,
     reopenClass: reopenClass,
     sync: sync,

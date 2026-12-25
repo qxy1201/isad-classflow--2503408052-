@@ -787,6 +787,8 @@
       }
       else if(a === "liveSend") sendLive();
       else if(a === "viewReport") openReportModal();
+      else if(a === "pastQuery") loadPastReports();
+      else if(a === "pastBack") openPastReports(state.pastRoom, state.pastName, true);
       else if(a === "endClass"){
         if(!cloud() || typeof cloud().endClass !== "function"){ toast("当前模式不支持结束课堂", "warn"); return; }
         var idE = liveIdentity();
@@ -868,7 +870,9 @@
     function handle(e){
       var b = e.target.closest ? e.target.closest("[data-cf-modal]") : null;
       if(!b) return;
-      dispatch(b.getAttribute("data-cf-modal"));
+      var act = b.getAttribute("data-cf-modal");
+      if(act === "pastView"){ viewPastReport(b.getAttribute("data-rpt-id")); return; }
+      dispatch(act);
     }
     foot.onclick = handle;
     var mb = state.modal.querySelector(".cf-modal-body");
@@ -1939,6 +1943,91 @@
       openModal("课堂报告 · 教师端（详细）", renderTeacherReport(tr), '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
     }).catch(function(err){ toast((err && err.message) || "读取报告失败", "warn"); });
   }
+  /* ---------------- 往期课堂报告（非开课时间学生可回看，但不能进入上课页面） ---------------- */
+  function pastDefaultRoom(){
+    var el = byId("sRoom");
+    if(el && trim(el.value)) return trim(el.value);
+    var id = liveIdentity();
+    if(id && id.room) return id.room;
+    return (cloud() && cloud().config && cloud().config.defaultRoom) || "ISAD-2026";
+  }
+  function pastDefaultName(){
+    var el = byId("sName");
+    if(el && trim(el.value)) return trim(el.value);
+    var id = liveIdentity();
+    return (id && id.nickname) || "";
+  }
+  function renderPastReportList(room, reports){
+    if(!reports || !reports.length){
+      return '<div class="cf-empty">课堂 ' + esc(room) + ' 暂无往期课堂报告。教师结束课堂后，本节报告会归档到这里供回看。</div>';
+    }
+    return '<div class="cf-past-list">' + reports.map(function(rp){
+      var s = rp.summary || {};
+      return '<div class="cf-past-item">' +
+        '<div class="cf-past-main"><b>课堂 ' + esc(rp.room || room) + '</b>' +
+        '<span class="cf-past-time">结束时间 ' + esc(fmtTime(rp.endedAt)) + '</span>' +
+        '<small>题目 ' + (s.totalQuestions || 0) + ' 道 · 作答 ' + (s.participantsAnswered || 0) + ' 人 · 总正确率 ' + pctText(s.overallAccuracy) +
+        ' · 签到 ' + (s.attendanceIn || 0) + ' 人 · 弹幕 ' + (s.totalDanmaku || 0) + ' 条</small></div>' +
+        '<button type="button" class="cf-btn ghost" data-cf-modal="pastView" data-rpt-id="' + esc(rp.id) + '">查看报告</button>' +
+      '</div>';
+    }).join("") + '</div>';
+  }
+  function loadPastReports(){
+    var roomEl = byId("cfPastRoom"), nameEl = byId("cfPastName");
+    var room = (roomEl && trim(roomEl.value)) || pastDefaultRoom();
+    var name = nameEl ? trim(nameEl.value) : "";
+    state.pastRoom = room;
+    state.pastName = name;
+    var listBox = byId("cfPastList");
+    if(!cloud() || typeof cloud().listPastReports !== "function"){
+      if(listBox) listBox.innerHTML = '<div class="cf-empty">当前模式不支持查看往期课堂报告</div>';
+      return;
+    }
+    if(listBox) listBox.innerHTML = '<div class="cf-empty">正在读取往期课堂报告…</div>';
+    cloud().listPastReports(room).then(function(list){
+      var box = byId("cfPastList");
+      if(box) box.innerHTML = renderPastReportList(room, list || []);
+    }).catch(function(err){
+      var box = byId("cfPastList");
+      if(box) box.innerHTML = '<div class="cf-empty">' + esc((err && err.message) || "读取往期报告失败") + '</div>';
+    });
+  }
+  function openPastReports(roomInit, nameInit, autoQuery){
+    if(!cloud() || typeof cloud().listPastReports !== "function" || typeof cloud().fetchPastReport !== "function"){
+      toast("当前模式不支持查看往期课堂报告", "warn");
+      return;
+    }
+    var room = roomInit || pastDefaultRoom();
+    var name = (nameInit != null) ? nameInit : pastDefaultName();
+    state.pastRoom = room;
+    state.pastName = name;
+    var body =
+      '<p class="cf-sub">非开课时间也可以回看<b>已结束课堂</b>的报告：列表只显示班级汇总，打开后仅显示班级正确率与<b>本人</b>作答，不显示其他同学姓名与答卷。往期报告回看不等同于进入课堂，上课仍需教师在课堂时间内开放。</p>' +
+      '<div class="cf-past-query">' +
+        '<label class="cf-field"><span>课堂号</span><input id="cfPastRoom" type="text" maxlength="24" value="' + esc(room) + '" placeholder="ISAD-2026"></label>' +
+        '<label class="cf-field"><span>姓名 / 昵称（用于匹配本人作答）</span><input id="cfPastName" type="text" maxlength="40" value="' + esc(name) + '" placeholder="留空则只看班级汇总"></label>' +
+        '<button type="button" class="cf-btn" data-cf-modal="pastQuery">查询往期报告</button>' +
+      '</div>' +
+      '<div id="cfPastList" class="cf-past-list"><div class="cf-empty">点击「查询往期报告」查看已归档的课堂报告</div></div>';
+    openModal("往期课堂报告", body, '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    if(autoQuery) loadPastReports();
+  }
+  function viewPastReport(rptId){
+    if(!rptId || !cloud() || typeof cloud().fetchPastReport !== "function"){ toast("往期报告不可用", "warn"); return; }
+    var roomEl = byId("cfPastRoom"), nameEl = byId("cfPastName");
+    var room = state.pastRoom || (roomEl && trim(roomEl.value)) || pastDefaultRoom();
+    var name = state.pastName != null ? state.pastName : ((nameEl && trim(nameEl.value)) || "");
+    cloud().fetchPastReport(rptId, name, room).then(function(d){
+      if(!d || d.ok === false || !d.report){ toast((d && d.error) || "往期报告不存在或已过期", "warn"); return; }
+      var sr = d.report;
+      if(d.endedAt) sr.endedAt = d.endedAt;
+      var top = name ? '' : '<p class="cf-sub">未填写姓名：以下仅显示班级汇总，「我的作答」为未匹配状态；返回后填写姓名再查看即可匹配本人作答。</p>';
+      openModal("往期课堂报告 · 学生回看", top + renderStudentReport(sr) +
+        '<p class="cf-sub">仅本人作答投影，不含其他同学姓名；完整明细仅教师在教师端可查看。</p>',
+        '<button type="button" class="cf-btn ghost" data-cf-modal="pastBack">返回报告列表</button>' +
+        '<button type="button" class="cf-btn ghost" data-cf-modal="close">关闭</button>');
+    }).catch(function(err){ toast((err && err.message) || "读取往期报告失败", "warn"); });
+  }
   function openLivePanel(){
     var id = liveIdentity();
     if(!id) return openLiveEntry();
@@ -2367,6 +2456,7 @@
     openImport: openImport,
     openRoster: openRoster,
     enterAs: enterAs,
-    openReportModal: openReportModal
+    openReportModal: openReportModal,
+    openPastReports: openPastReports
   };
 })();

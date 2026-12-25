@@ -340,3 +340,15 @@ body:not(.cf-live-active) .cf-danmaku{display:none}
 .cf-rpt-right{color:#15803d;font-weight:600}
 .cf-rpt-wrong{color:#b91c1c;font-weight:600}
 .cf-rpt-none{color:#b45309}
+
+/* ---- 往期课堂报告（非开课时间学生回看） ---- */
+.past-report-link{color:var(--teal);font-weight:500}
+.cf-past-query{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin-bottom:10px}
+.cf-past-query .cf-field{flex:1 1 160px;margin:0}
+.cf-past-list{display:flex;flex-direction:column;gap:8px}
+.cf-past-item{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:#fbfcfe}
+.cf-past-main{flex:1 1 240px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.cf-past-main b{font-size:13.5px;color:var(--ink)}
+.cf-past-main small{font-size:11.5px;color:var(--ink-3);line-height:1.55}
+.cf-past-time{font-size:11.5px;color:var(--ink-2)}
+.cf-past-item .cf-btn{padding:6px 12px;font-size:12px;white-space:nowrap}

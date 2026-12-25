@@ -73,7 +73,8 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
 [
   "ready","getIdentity","setIdentity","clearIdentity","checkTeacherCode",
   "sendDanmaku","fetchDanmaku","hideDanmaku","publishQuestion","fetchQuestions",
-  "withdrawQuestion","submitAnswer","fetchAnswers","poll","clearAll"
+  "withdrawQuestion","submitAnswer","fetchAnswers","poll","clearAll",
+  "fetchReport","listPastReports","fetchPastReport","endClass","reopenClass"
 ].forEach(function(m){ ok("接口齐备: " + m, typeof C[m] === "function"); });
 
 (async function(){
@@ -214,6 +215,10 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("学生每条弹幕颜色不同（按消息 id 轮换六色）", core.indexOf("function dmColorFor(") > -1 && core.indexOf("shoot(r.content, r.nickname, r.id)") > -1 && core.indexOf("shoot(text, me && me.nickname, dmId)") > -1);
   ok("学生端非课堂期间停止互动（结束/未开课提示并禁用输入）", core.indexOf("function handleStudentClassClosed(") > -1 && core.indexOf("function applyStudentEndedUI(") > -1 && core.indexOf("d.classActive === false") > -1 && html.indexOf("非课堂期间无法进入") > -1);
   ok("首页说明课堂码可沿用", html.indexOf("原课堂码仍可沿用") > -1 && html.indexOf("课堂码可继续沿用") > -1);
+  ok("首页提供独立「查看往期课堂报告」入口且绑定开窗", html.indexOf('id="pastReportBtn"') > -1 && html.indexOf("查看往期课堂报告") > -1 && html.indexOf("CF.openPastReports()") > -1);
+  ok("往期报告回看与进入课堂页面相互独立（不调用 enterAs/enterRoom）", core.indexOf("function openPastReports(") > -1 && core.indexOf("function loadPastReports(") > -1 && core.indexOf("function viewPastReport(") > -1 && core.indexOf("function renderPastReportList(") > -1 && core.indexOf("openPastReports: openPastReports") > -1 && core.indexOf("listPastReports") > -1 && core.indexOf("fetchPastReport") > -1);
+  ok("往期报告样式齐备", css.indexOf(".cf-past-list") > -1 && css.indexOf(".cf-past-item") > -1 && css.indexOf(".past-report-link") > -1);
+  ok("服务端提供往期报告归档与查询接口", serverSrc.indexOf("reportHistory") > -1 && serverSrc.indexOf('p === "/api/reports" && req.method === "GET"') > -1 && serverSrc.indexOf("function archiveReport(") > -1 && serverSrc.indexOf("function reportBrief(") > -1);
 
   await C2.setIdentity("student", "ISAD-2026", "签到同学");
   const dev = C2.getDeviceId();
@@ -272,6 +277,20 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   ok("单机模式学生下课不能签到", closedIn.ok === false && /不在课堂时间/.test(closedIn.error));
   rr = await C.fetchReport("ISAD-2026", "演示同学");
   ok("单机模式学生端结束可看报告投影", rr.ended === true && rr.report.me.accuracy === 100 && rr.report.questions[0].myAnswer.correct === true && rr.report.students === undefined);
+  /* 往期课堂报告：非开课时间可回看，但学生仍不能进入课堂页面 */
+  const pastList = await C.listPastReports("ISAD-2026");
+  ok("单机模式往期报告列表返回已归档报告摘要", Array.isArray(pastList) && pastList.length === 1 && pastList[0].room === "ISAD-2026" && !!pastList[0].id && !!pastList[0].endedAt && pastList[0].summary && pastList[0].summary.totalQuestions === 1 && pastList[0].summary.overallAccuracy === 50 && pastList[0].summary.participantsAnswered === 2 && pastList[0].report === undefined);
+  ok("单机模式往期报告列表不泄露学生姓名", JSON.stringify(pastList).indexOf("演示同学") === -1 && JSON.stringify(pastList).indexOf("答错同学") === -1);
+  const pastOne = await C.fetchPastReport(pastList[0].id, "演示同学", "ISAD-2026");
+  ok("单机模式非开课时间可按姓名回看往期报告投影", pastOne.ok === true && pastOne.report && pastOne.report.me && pastOne.report.me.accuracy === 100 && pastOne.report.questions[0].myAnswer.correct === true && pastOne.report.students === undefined && pastOne.report.questions.every(function(q){ return q.answers === undefined; }));
+  ok("单机模式往期报告投影不泄露他人姓名", JSON.stringify(pastOne).indexOf("答错同学") === -1);
+  const pastBlank = await C.fetchPastReport(pastList[0].id, "", "ISAD-2026");
+  ok("单机模式往期报告不填姓名仅返回班级汇总", pastBlank.ok === true && pastBlank.report.me.answered === 0 && pastBlank.report.summary.overallAccuracy === 50);
+  ok("单机模式往期报告不存在时返回错误", (await C.fetchPastReport("no-such-report", "演示同学", "ISAD-2026")).ok === false);
+  {
+    const stillClosed = await C.enterRoom("student", "ISAD-2026", "看完报告再进");
+    ok("单机模式查看往期报告后学生仍不能进入课堂页面", stillClosed.ok === false && /不在课堂时间/.test(stillClosed.error));
+  }
   /* 沿用原课堂码重新开课：无需重新设码；新课堂开始清理上节报告，学生可重新进入 */
   const reuseOk = await C.checkTeacherCode(DEMO_CODE);
   ok("单机模式结束课堂后可沿用原课堂码重新开课", reuseOk === true);
@@ -282,6 +301,11 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   C.setIdentity("student", "ISAD-2026", "演示同学");
   rr = await C.fetchReport("ISAD-2026", "演示同学");
   ok("单机模式沿用原码开课后上节课固化报告已清理", rr.ended === false && !rr.report);
+  {
+    const pastKept = await C.listPastReports("ISAD-2026");
+    const pastAgain = await C.fetchPastReport(pastKept[0] && pastKept[0].id, "演示同学", "ISAD-2026");
+    ok("单机模式新课堂开始后往期报告仍保留可回看", pastKept.length === 1 && pastAgain.ok === true && pastAgain.report.me.accuracy === 100);
+  }
   C.setIdentity("teacher", "ISAD-2026", "演示教师");
   await C.reopenClass("ISAD-2026");
   const sy2 = await C.sync({dm: 0, q: 0, att: 0});
@@ -298,6 +322,8 @@ ok("模拟云端已挂载 window.ClassFlowCloud", !!C);
   const wBlocked = await C.checkIn("时段测试同学");
   ok("单机模式非时段内签到被拒绝", wBlocked.ok === false && /不在/.test(wBlocked.error));
   await C.saveAttendanceWindow({clear: true});
+  await C.clearAll();
+  ok("单机模式重置后往期报告清空", (await C.listPastReports("ISAD-2026")).length === 0);
 
   console.log("\n演示页自检结果：" + pass + " 通过 / " + fail + " 失败");
   process.exit(fail ? 1 : 0);

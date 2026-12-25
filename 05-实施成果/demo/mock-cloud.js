@@ -27,7 +27,7 @@
     identity: null,
     usedTeacherCodes: [],
     presence: {},
-    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
+    data: {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}}
   };
 
   function trim(v){ return String(v == null ? "" : v).trim(); }
@@ -537,6 +537,11 @@
     report.endedAt = new Date().toISOString();
     if(!state.data.reports) state.data.reports = {};
     state.data.reports[r] = {ended_at: report.endedAt, report: report};
+    /* 往期报告归档：跨课堂保留（仅 clearAll 清空），供非开课时间学生回看 */
+    if(!Array.isArray(state.data.reportHistory)) state.data.reportHistory = [];
+    var histId = "R" + Date.now().toString(36) + "-" + (state.data.reportHistory.length + 1);
+    state.data.reportHistory.push({id: histId, room: r, ended_at: report.endedAt, ended_by: "", report: JSON.parse(JSON.stringify(report))});
+    if(state.data.reportHistory.length > 30) state.data.reportHistory = state.data.reportHistory.slice(-30);
     /* 结束课堂：清空本节课互动数据，报告保留供课后查看 */
     state.data.danmaku = [];
     state.data.questions = [];
@@ -564,6 +569,27 @@
     return Promise.resolve({ok: true, ended: false, classActive: true});
   }
 
+  /* 往期课堂报告（非开课时间学生可回看，但不能进入上课页面）：
+     列表只给摘要；回看走 projectStudentReport 投影，不含他人姓名与答卷 */
+  function listPastReports(room){
+    var r = trim(room) || CFG.defaultRoom;
+    var hist = Array.isArray(state.data.reportHistory) ? state.data.reportHistory : [];
+    return Promise.resolve(hist.filter(function(x){ return x.room === r && x.report; }).slice().reverse().map(function(x){
+      var hs = (x.report && x.report.summary) || {};
+      return {id: x.id, room: x.room, endedAt: x.ended_at || "", generatedAt: (x.report && x.report.generatedAt) || "",
+        summary: {totalQuestions: hs.totalQuestions || 0, participantsAnswered: hs.participantsAnswered || 0,
+          overallAccuracy: (hs.overallAccuracy == null ? null : hs.overallAccuracy),
+          attendanceIn: hs.attendanceIn || 0, totalDanmaku: hs.totalDanmaku || 0}};
+    }));
+  }
+  function fetchPastReport(id, name, room){
+    var r = trim(room) || CFG.defaultRoom;
+    var hit = (state.data.reportHistory || []).filter(function(x){ return x.id === id && x.room === r && x.report; })[0];
+    if(!hit) return Promise.resolve({ok: false, error: "往期报告不存在或已过期"});
+    var sr = projectStudentReport(hit.report, name || "");
+    sr.endedAt = hit.ended_at || sr.endedAt || "";
+    return Promise.resolve({ok: true, id: hit.id, room: hit.room, endedAt: hit.ended_at || "", report: sr});
+  }
   function poll(task, ms){
     var timer = null, stopped = false;
     function run(){
@@ -576,7 +602,7 @@
   }
 
   function clearAll(){
-    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
+    state.data = {danmaku: [], questions: [], answers: [], attendance: {}, deviceNames: {}, attendanceLog: [], attWindow: null, reports: {}, reportHistory: [], classActive: false, seq: {danmaku: 0, questions: 0, answers: 0, attendance: 0}};
     state.usedTeacherCodes = [];
     try {
       localStorage.removeItem(DATA_KEY);
@@ -592,6 +618,7 @@
   state.data = load(DATA_KEY, state.data);
   if(typeof state.data.classActive !== "boolean") state.data.classActive = false;
   if(!state.data.reports) state.data.reports = {};
+  if(!Array.isArray(state.data.reportHistory)) state.data.reportHistory = [];
 
   window.ClassFlowCloud = {
     config: CFG,
@@ -616,6 +643,8 @@
     saveAttendanceWindow: saveAttendanceWindow,
     fetchMyAnswers: fetchMyAnswers,
     fetchReport: fetchReport,
+    listPastReports: listPastReports,
+    fetchPastReport: fetchPastReport,
     endClass: endClass,
     reopenClass: reopenClass,
     sync: sync,
